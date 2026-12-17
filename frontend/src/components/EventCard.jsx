@@ -1,8 +1,19 @@
 import { Link } from 'react-router-dom';
 import { formatDateTime } from '../services/api.js';
 
+const EVENT_IMAGES = {
+  COMP101: '/images/coding.webp', // Speed Coding Challenge
+  COMP102: '/images/robotics.webp', // Robotics Race
+  COMP201: '/images/hackathon.webp', // Hackathon
+  COMP202: '/images/game-dev.webp', // Game Development Contest
+  WORK101: '/images/workshop.webp', // Web Development Workshop
+  WORK102: '/images/data-science.webp', // Data Science Workshop
+  WORK201: '/images/cybersecurity.webp', // Cybersecurity Workshop
+  WORK202: '/images/hero.webp', // Artificial Intelligence Workshop
+};
+
 export function eventImage(event) {
-  if (event.code === 'COMP102') return '/images/robotics.webp';
+  if (EVENT_IMAGES[event.code]) return EVENT_IMAGES[event.code];
   if (event.format === 'Workshop') return '/images/workshop.webp';
   if (event.format === 'Competition') return '/images/coding.webp';
   return '/images/hero.webp';
