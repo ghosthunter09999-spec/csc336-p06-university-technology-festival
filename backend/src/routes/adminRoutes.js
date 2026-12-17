@@ -16,18 +16,13 @@ router.get('/dashboard', asyncRoute(async (req, res) => {
   const users = await User.find();
   const accountTotals = { participant: 0, organizer: 0, admin: 0, judge: 0 };
   for (const user of users) accountTotals[user.role] += 1;
-  const events = await Event.find();
+  const events = await Event.find().populate('organizer', 'name');
   const eventTotals = { Draft: 0, Upcoming: 0, Open: 0, Closed: 0 };
   for (const event of events) eventTotals[eventState(event, clock)] += 1;
-  const organizers = new Map(users.map((u) => [u._id.toString(), u.name]));
   const allEvents = events
     .slice()
     .sort((a, b) => compareCode(a.code, b.code))
-    .map((event) => {
-      const organizerId = (event.organizer?._id || event.organizer)?.toString();
-      event.organizer = { _id: organizerId, name: organizers.get(organizerId) || '' };
-      return serializeEvent(event, clock);
-    });
+    .map((event) => serializeEvent(event, clock));
   res.json({ festival: serializeFestival(festival), accountTotals, eventTotals, events: allEvents });
 }));
 
