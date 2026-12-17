@@ -13,11 +13,16 @@ button:hover, .button:hover { background: #1e40af; }
 button:disabled { background: #94a3b8; cursor: not-allowed; }
 button.secondary, .button.secondary { background: #e2e8f0; color: #17203a; }
 .page { max-width: 1080px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-.hero { background: linear-gradient(135deg, #17203a, #1d4ed8); color: #fff; border-radius: 16px; padding: 2rem; margin-bottom: 1.5rem; }
+.hero { background: linear-gradient(135deg, rgba(15,23,42,0.82), rgba(29,78,216,0.55)), url('/images/hero.webp') center/cover no-repeat; color: #fff; border-radius: 16px; padding: 3rem 2rem; margin-bottom: 1.5rem; box-shadow: 0 18px 40px rgba(23,32,58,0.35); }
+.hero h2 { font-size: 2.2rem; margin: 0 0 0.75rem; text-shadow: 0 2px 12px rgba(0,0,0,0.45); }
+.hero p { font-size: 1.05rem; margin: 0.35rem 0; text-shadow: 0 1px 8px rgba(0,0,0,0.5); }
 .hero a { color: #fff; }
 .actions { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 1rem; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
-.card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem; }
+.card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 1rem; overflow: hidden; box-shadow: 0 6px 20px rgba(23,32,58,0.08); transition: transform 0.2s ease, box-shadow 0.2s ease; }
+.card:hover { transform: translateY(-4px); box-shadow: 0 14px 32px rgba(23,32,58,0.16); }
+.card-image { width: calc(100% + 2rem); height: 170px; object-fit: cover; margin: -1rem -1rem 1rem; display: block; }
+.details-image { width: 100%; height: 320px; object-fit: cover; border-radius: 16px; margin-bottom: 1rem; box-shadow: 0 14px 34px rgba(23,32,58,0.22); display: block; }
 .card h3 { margin: 0.5rem 0; }
 .card-head { display: flex; justify-content: space-between; align-items: center; }
 .code { font-weight: 700; letter-spacing: 0.04em; }

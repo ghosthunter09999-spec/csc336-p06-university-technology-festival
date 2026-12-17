@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, formatDateTime } from '../services/api.js';
+import { eventImage } from '../components/EventCard.jsx';
 
 export default function EventDetails() {
   const { code } = useParams();
@@ -19,6 +20,8 @@ export default function EventDetails() {
       {error && <p className="error">{error}</p>}
       {!event && !error && <p>Loading…</p>}
       {event && (
+        <>
+        <img className="details-image" src={eventImage(event)} alt={event.title} />
         <dl className="details">
           <dt>Code</dt><dd>{event.code}</dd>
           <dt>Title</dt><dd>{event.title}</dd>
@@ -31,6 +34,7 @@ export default function EventDetails() {
           <dt>Organizer</dt><dd>{event.organizerName}</dd>
           <dt>Registration State</dt><dd>{event.state}</dd>
         </dl>
+        </>
       )}
     </main>
   );
