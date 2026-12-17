@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /participant-dashboard
+Disallow: /my-profile
+Disallow: /organizer-dashboard
+Disallow: /manage-events
+Disallow: /admin-dashboard
+Disallow: /users
+Disallow: /api/
+
+Sitemap: https://csc336-p06-university-technology-fe.vercel.app/sitemap.xml
