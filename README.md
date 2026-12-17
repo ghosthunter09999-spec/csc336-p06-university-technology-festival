@@ -1,0 +1,121 @@
+# University Technology Festival — CSC336 P06
+
+MERN application (MongoDB, Express, React + Vite, Node) for a three-day
+university technology festival, built exactly to the CSC336 Task 1 P06
+specification: 11 views (Home, Events, Event Details, Sign In, Register,
+Participant Dashboard, My Profile, Organizer Dashboard, Manage Events,
+Admin Dashboard, Users), participant/organizer/admin/judge roles, an
+admin-controlled stored festival clock (Pakistan time), and the P06 rule
+that at most two published Competitions of the same organizer may have
+registration windows open at any one instant (Workshops exempt).
+
+## Project structure
+
+```
+api/        Vercel serverless entry point (exports the Express app)
+backend/    Express API, Mongoose models, JWT auth, seed script, API tests
+frontend/   React (Vite) single-page app with react-router
+vercel.json Vercel build/output/rewrites configuration
+```
+
+On Vercel the built frontend is served from the CDN and `/api/*` requests
+run the Express app as a serverless function. When run locally with
+`npm start`, the backend serves the built frontend itself.
+
+## Local setup
+
+Requirements: Node.js 18+ and a MongoDB database (local or Atlas).
+
+```bash
+npm install
+cp .env.example .env   # then edit .env with your own values
+npm run seed           # creates festival, admin, 2 organizers, 8 published events
+npm run build          # builds the frontend into frontend/dist
+npm start              # serves API + frontend on PORT (default 5000)
+```
+
+For development with hot reload, run the backend and frontend separately:
+
+```bash
+npm run dev            # backend on http://localhost:5000
+npm run dev:frontend   # frontend on http://localhost:5173 (proxies /api)
+```
+
+## Environment variables
+
+See `.env.example`. Required: `MONGODB_URI`, `JWT_SECRET`. Optional:
+`PORT`, `CLIENT_ORIGIN`, and the `SEED_*` account settings. Never commit
+`.env` or any password/database credential.
+
+## Seed data and test accounts
+
+`npm run seed` creates:
+
+- A configured festival starting 10 days after the seed day, with the
+  stored clock set to 09:00 PKT on the seed day (at least seven days
+  before the festival, as required).
+- One admin and two organizer accounts, taken from the `SEED_*`
+  environment variables (local development defaults are in
+  `.env.example` — change them before deploying).
+- Eight published events (COMP101, COMP102, WORK101, WORK102, COMP201,
+  COMP202, WORK201, WORK202) covering both formats and all three states
+  (Closed, Open, Upcoming), respecting the P06 overlap rule.
+
+Seeding is skipped if a festival is already configured. Set
+`SEED_RESET=true` to wipe users, events and festival configuration and
+seed again.
+
+## Tests
+
+```bash
+npm test
+```
+
+Runs API tests against an in-memory MongoDB covering the P06 overlap
+rule (third overlapping competition rejected, workshop exempt, touching
+windows allowed, unpublish frees a slot, violating edit rejected with the
+record preserved), state transitions on clock advance, default catalog
+ordering/filters/pagination, home deadlines, auth and role restrictions,
+case-insensitive email uniqueness, publish/unpublish timing, edit rules
+after opening, festival date locking, and the seed data.
+
+## Deployment on Vercel
+
+1. Create a MongoDB Atlas cluster and database user. In Atlas under
+   **Network Access**, allow access from anywhere (`0.0.0.0/0`) — Vercel
+   serverless functions do not have a fixed IP address.
+2. In Vercel, choose **Add New → Project** and import this GitHub
+   repository (`ghosthunter09999-spec/csc336-p06-university-technology-festival`).
+3. Keep the root directory as the repository root and set the framework
+   preset to **Other**. The committed `vercel.json` already sets the
+   install command (`npm install`), build command (`npm run build`),
+   output directory (`frontend/dist`), the `/api/*` serverless function,
+   and the SPA fallback rewrite, so no build settings need changing.
+4. Add these environment variables in the Vercel project (Production):
+   - `MONGODB_URI` — the Atlas connection string (with database name)
+   - `JWT_SECRET` — a long random secret
+
+   The `SEED_*` variables are only used by the seed script, which runs
+   from your local machine (step 6), so they do not need to be added to
+   Vercel.
+5. Click **Deploy** and wait for the deployment to finish.
+6. Seed the production database once from your local machine, using the
+   production Atlas URI and strong seed passwords (names only shown —
+   use your own values, never commit them):
+
+   ```bash
+   npm install
+   MONGODB_URI='<production Atlas URI>' \
+   SEED_ADMIN_NAME='<name>' SEED_ADMIN_EMAIL='<email>' SEED_ADMIN_PASSWORD='<strong password>' \
+   SEED_ORGANIZER1_NAME='<name>' SEED_ORGANIZER1_EMAIL='<email>' SEED_ORGANIZER1_PASSWORD='<strong password>' \
+   SEED_ORGANIZER2_NAME='<name>' SEED_ORGANIZER2_EMAIL='<email>' SEED_ORGANIZER2_PASSWORD='<strong password>' \
+   npm run seed
+   ```
+
+   Alternatively put the same variables in a local `.env` file (copied
+   from `.env.example`) and run `npm run seed`. Seeding is skipped if a
+   festival is already configured.
+7. Open the live HTTPS URL in a fresh browser (or private window) and
+   verify Home, Events, sign-in for the admin and both organizers, the
+   dashboards, and that refreshing on any view (for example `/events`)
+   still loads the page.

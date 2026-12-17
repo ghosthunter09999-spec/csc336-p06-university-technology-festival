@@ -1,0 +1,22 @@
+{
+  "description": "CSC336 P06 University Technology Festival MERN application",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "csc336-p06-university-technology-festival",
+  "private": true,
+  "scripts": {
+    "build": "npm run build --workspace frontend",
+    "dev": "npm run dev --workspace backend",
+    "dev:frontend": "npm run dev --workspace frontend",
+    "seed": "npm run seed --workspace backend",
+    "start": "npm run start --workspace backend",
+    "test": "npm run test --workspace backend"
+  },
+  "version": "1.0.0",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "type": "module"
+}
