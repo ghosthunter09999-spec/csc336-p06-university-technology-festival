@@ -3,7 +3,7 @@ import Event from '../models/Event.js';
 import Festival from '../models/Festival.js';
 import User, { publicUser, ROLES } from '../models/User.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { HttpError, serializeFestival, eventState } from '../utils/festivalLogic.js';
+import { HttpError, serializeFestival, serializeEvent, eventState, compareCode } from '../utils/festivalLogic.js';
 import { asyncRoute, createUserAccount, getFestival } from '../utils/helpers.js';
 import { parseDateTime, isValidDateString, festivalStartInstant } from '../utils/time.js';
 
@@ -19,7 +19,16 @@ router.get('/dashboard', asyncRoute(async (req, res) => {
   const events = await Event.find();
   const eventTotals = { Draft: 0, Upcoming: 0, Open: 0, Closed: 0 };
   for (const event of events) eventTotals[eventState(event, clock)] += 1;
-  res.json({ festival: serializeFestival(festival), accountTotals, eventTotals });
+  const organizers = new Map(users.map((u) => [u._id.toString(), u.name]));
+  const allEvents = events
+    .slice()
+    .sort((a, b) => compareCode(a.code, b.code))
+    .map((event) => {
+      const organizerId = (event.organizer?._id || event.organizer)?.toString();
+      event.organizer = { _id: organizerId, name: organizers.get(organizerId) || '' };
+      return serializeEvent(event, clock);
+    });
+  res.json({ festival: serializeFestival(festival), accountTotals, eventTotals, events: allEvents });
 }));
 
 // Configure the festival title, first date and (initially) the clock.
@@ -38,8 +47,8 @@ router.put('/festival', asyncRoute(async (req, res) => {
     if (!parsed) {
       throw new HttpError(400, 'Festival clock must be a valid date and time with one-minute precision.');
     }
-    if (festival && parsed < festival.clock) {
-      throw new HttpError(409, 'The stored clock advances only to a later date and time.');
+    if (festival && parsed.getTime() !== festival.clock.getTime()) {
+      throw new HttpError(409, 'Use Advance Clock to move the stored clock to a later date and time.');
     }
     newClock = parsed;
   }

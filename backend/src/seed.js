@@ -6,6 +6,12 @@ import User from './models/User.js';
 import { createUserAccount, normalizeEmail } from './utils/helpers.js';
 import { parseDateTime, addDaysToDateString, pktDateString } from './utils/time.js';
 
+function requiredSeedPassword(name) {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} must be set to seed accounts; no default password is used.`);
+  return value;
+}
+
 async function getOrCreateSeedUser({ name, email, password, role }) {
   const existing = await User.findOne({ email: normalizeEmail(email) });
   if (existing) return existing;
@@ -32,19 +38,19 @@ export async function seedDatabase({ reset = false } = {}) {
   const admin = await getOrCreateSeedUser({
     name: process.env.SEED_ADMIN_NAME || 'Festival Admin',
     email: process.env.SEED_ADMIN_EMAIL || 'admin@festival.local',
-    password: process.env.SEED_ADMIN_PASSWORD || 'ChangeMe123!',
+    password: requiredSeedPassword('SEED_ADMIN_PASSWORD'),
     role: 'admin',
   });
   const organizer1 = await getOrCreateSeedUser({
     name: process.env.SEED_ORGANIZER1_NAME || 'Organizer One',
     email: process.env.SEED_ORGANIZER1_EMAIL || 'organizer1@festival.local',
-    password: process.env.SEED_ORGANIZER1_PASSWORD || 'ChangeMe123!',
+    password: requiredSeedPassword('SEED_ORGANIZER1_PASSWORD'),
     role: 'organizer',
   });
   const organizer2 = await getOrCreateSeedUser({
     name: process.env.SEED_ORGANIZER2_NAME || 'Organizer Two',
     email: process.env.SEED_ORGANIZER2_EMAIL || 'organizer2@festival.local',
-    password: process.env.SEED_ORGANIZER2_PASSWORD || 'ChangeMe123!',
+    password: requiredSeedPassword('SEED_ORGANIZER2_PASSWORD'),
     role: 'organizer',
   });
 

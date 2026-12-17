@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, formatDate, formatDateTime, toPktInputValue } from '../services/api.js';
 
 export default function AdminDashboard() {
@@ -87,6 +88,29 @@ export default function AdminDashboard() {
                 {state} Events
               </div>
             ))}
+          </div>
+        </>
+      )}
+
+      {data?.events && (
+        <>
+          <h2>All Events</h2>
+          {data.events.length === 0 && <p>No events yet.</p>}
+          <div className="table-wrap" style={{ marginBottom: '1.5rem' }}>
+            <table>
+              <thead><tr><th>Code</th><th>Title</th><th>Format</th><th>State</th><th>Organizer</th></tr></thead>
+              <tbody>
+                {data.events.map((event) => (
+                  <tr key={event.code}>
+                    <td><Link to={`/events/${event.code}`}>{event.code}</Link></td>
+                    <td>{event.title}</td>
+                    <td>{event.format}</td>
+                    <td>{event.state}</td>
+                    <td>{event.organizerName}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </>
       )}

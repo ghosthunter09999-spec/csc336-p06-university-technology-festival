@@ -15,7 +15,14 @@ import Users from './pages/Users.jsx';
 
 function Protected({ roles, children }) {
   const { user } = useAuth();
-  if (!user) return <Navigate to="/sign-in" replace />;
+  if (!user) {
+    return (
+      <main className="page">
+        <p className="error">You must sign in to access this view.</p>
+        <p><Link className="button" to="/sign-in">Sign In</Link></p>
+      </main>
+    );
+  }
   if (roles && !roles.includes(user.role)) {
     return (
       <main className="page">

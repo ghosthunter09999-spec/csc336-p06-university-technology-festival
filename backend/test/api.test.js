@@ -9,6 +9,11 @@ import Event from '../src/models/Event.js';
 import Festival from '../src/models/Festival.js';
 import User from '../src/models/User.js';
 
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-jwt-secret';
+process.env.SEED_ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD || 'test-admin-password';
+process.env.SEED_ORGANIZER1_PASSWORD = process.env.SEED_ORGANIZER1_PASSWORD || 'test-organizer1-password';
+process.env.SEED_ORGANIZER2_PASSWORD = process.env.SEED_ORGANIZER2_PASSWORD || 'test-organizer2-password';
+
 let mongo;
 let server;
 let base;

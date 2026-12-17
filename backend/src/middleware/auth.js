@@ -2,10 +2,15 @@ import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import { HttpError } from '../utils/festivalLogic.js';
 
+function jwtSecret() {
+  if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET must be set.');
+  return process.env.JWT_SECRET;
+}
+
 export function signToken(user) {
   return jwt.sign(
     { sub: user._id.toString(), role: user.role },
-    process.env.JWT_SECRET || 'dev-only-secret-change-me',
+    jwtSecret(),
     { expiresIn: '7d' }
   );
 }
@@ -14,7 +19,7 @@ async function userFromRequest(req) {
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) return null;
   try {
-    const payload = jwt.verify(header.slice(7), process.env.JWT_SECRET || 'dev-only-secret-change-me');
+    const payload = jwt.verify(header.slice(7), jwtSecret());
     return await User.findById(payload.sub);
   } catch {
     return null;

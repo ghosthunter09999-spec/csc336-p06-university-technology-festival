@@ -19,7 +19,7 @@ export default function Home() {
       <section className="hero">
         <h2>{festival ? festival.title : 'University Technology Festival'}</h2>
         <p>Profile ID: P06</p>
-        {festival && <p>Festival Dates: {formatDate(festival.dates[0])} to {formatDate(festival.dates[2])}</p>}
+        {festival && <p>Festival Dates: {festival.dates.map((d) => formatDate(d)).join(', ')}</p>}
         {festival && <p>Current Festival Time: {formatDateTime(festival.clock)}</p>}
         <p>Total Published Events: {data ? data.totalPublishedEvents : 0}</p>
         <div className="actions">
