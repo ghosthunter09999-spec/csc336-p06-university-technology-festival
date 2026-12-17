@@ -80,6 +80,9 @@ export default function App() {
         <Route path="/users" element={<Protected roles={['admin']}><Users /></Protected>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <footer className="site-footer">
+        <strong>University Technology Festival</strong> · Profile ID: P06 · Workshops &amp; Competitions
+      </footer>
     </>
   );
 }
