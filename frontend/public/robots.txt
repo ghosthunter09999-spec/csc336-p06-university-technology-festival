@@ -8,4 +8,4 @@ Disallow: /admin-dashboard
 Disallow: /users
 Disallow: /api/
 
-Sitemap: https://csc336-p06-university-technology-fe.vercel.app/sitemap.xml
+Sitemap: https://university-festival-tech.vercel.app/sitemap.xml
