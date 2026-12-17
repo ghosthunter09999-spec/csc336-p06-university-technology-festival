@@ -9,7 +9,7 @@ const EVENT_IMAGES = {
   WORK101: '/images/workshop.webp', // Web Development Workshop
   WORK102: '/images/data-science.webp', // Data Science Workshop
   WORK201: '/images/cybersecurity.webp', // Cybersecurity Workshop
-  WORK202: '/images/hero.webp', // Artificial Intelligence Workshop
+  WORK202: '/images/ai.webp', // Artificial Intelligence Workshop
 };
 
 export function eventImage(event) {
