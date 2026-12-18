@@ -9,6 +9,20 @@ admin-controlled stored festival clock (Pakistan time), and the P06 rule
 that at most two published Competitions of the same organizer may have
 registration windows open at any one instant (Workshops exempt).
 
+## Test Accounts (for assessment)
+
+Live website: https://university-festival-tech.vercel.app
+
+| Role | Email (username) | Password |
+| --- | --- | --- |
+| Admin | admin@festival.local | P06-Admin-7392-Kx |
+| Organizer 1 | organizer1@festival.local | P06-Org1-4815-Mq |
+| Organizer 2 | organizer2@festival.local | P06-Org2-9264-Zr |
+| Participant | participant@test.local | Participant-123 |
+| Judge | judge@test.local | Judge-12345 |
+
+Submitted by: Mohsin Yaseen (FA24-BSE-058) — CSC336 Web Technologies, Task 1, Profile P06.
+
 ## Project structure
 
 ```
