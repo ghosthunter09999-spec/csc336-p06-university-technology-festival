@@ -1,4 +1,4 @@
-import { parseDateTime, festivalStartInstant, addDaysToDateString } from './time.js';
+import { parseDateTime, festivalStartInstant, addDaysToDateString, pktDateString } from './time.js';
 
 export const PROFILE_ID = 'P06';
 
@@ -74,6 +74,12 @@ export function validateEventFields(body, festival) {
   const closing = parseDateTime(body.closing);
   if (!closing) throw new HttpError(400, 'Closing must be a valid date and time with one-minute precision.');
   if (!(opening < closing)) throw new HttpError(400, 'Opening must precede closing.');
+  // An event runs for at most three calendar days: if registration opens
+  // on the 18th it must close by the 20th (Pakistan time).
+  const lastClosingDate = addDaysToDateString(pktDateString(opening), 2);
+  if (pktDateString(closing) > lastClosingDate) {
+    throw new HttpError(400, 'An event must not be longer than 3 days: closing must be within 3 calendar days of opening.');
+  }
   if (!festival) throw new HttpError(400, 'The festival must be configured before events can be created.');
   if (!(closing < festivalStartInstant(festival.firstDate))) {
     throw new HttpError(400, 'Closing must be strictly before 00:00 on the first festival date.');

@@ -41,7 +41,7 @@ function eventBody(code, overrides = {}) {
   return {
     code, title: `Event ${code}`, description: `Description ${code}`,
     format: 'Workshop', capacity: 10, fee: 100,
-    opening: '2027-02-05T09:00', closing: '2027-02-10T09:00',
+    opening: '2027-02-05T09:00', closing: '2027-02-07T09:00',
     ...overrides,
   };
 }
@@ -147,7 +147,7 @@ test('event validation and festival change that would invalidate events', async 
 
   const draft = await req('POST', '/api/organizer/events', {
     token: tokens.org1,
-    body: eventBody('VAL01', { opening: '2027-02-15T09:00', closing: '2027-02-19T09:00' }),
+    body: eventBody('VAL01', { opening: '2027-02-15T09:00', closing: '2027-02-17T09:00' }),
   });
   assert.equal(draft.status, 201);
   assert.equal(draft.data.event.state, 'Draft');
@@ -158,7 +158,7 @@ test('event validation and festival change that would invalidate events', async 
   // Moving the festival earlier would invalidate VAL01.
   const invalidChange = await req('PUT', '/api/admin/festival', {
     token: tokens.admin,
-    body: { title: 'University Technology Festival', firstDate: '2027-02-19' },
+    body: { title: 'University Technology Festival', firstDate: '2027-02-17' },
   });
   assert.equal(invalidChange.status, 409);
 
@@ -174,14 +174,14 @@ test('event validation and festival change that would invalidate events', async 
 
 test('catalog ordering, filters, pagination, home deadlines, state transitions', async () => {
   const catalog = [
-    eventBody('CAT01', { title: 'Alpha One', fee: 300, opening: '2027-01-21T09:00', closing: '2027-01-25T09:00' }),
-    eventBody('CAT02', { title: 'Beta Two', fee: 100, opening: '2027-01-22T09:00', closing: '2027-01-28T09:00' }),
-    eventBody('CAT03', { title: 'Alpha Three', fee: 200, opening: '2027-01-30T09:00', closing: '2027-02-05T09:00' }),
-    eventBody('CAT04', { title: 'Gamma Four', fee: 200, opening: '2027-01-31T09:00', closing: '2027-02-03T09:00' }),
-    eventBody('CAT05', { title: 'Delta Five', format: 'Competition', fee: 500, opening: '2027-02-05T09:00', closing: '2027-02-10T09:00' }),
-    eventBody('CAT06', { title: 'Epsilon Six', fee: 500, opening: '2027-02-04T09:00', closing: '2027-02-10T09:00' }),
-    eventBody('CAT07', { title: 'Zeta Seven', fee: 50, opening: '2027-02-06T09:00', closing: '2027-02-12T09:00' }),
-    eventBody('CAT08', { title: 'Eta Eight', fee: 1000, opening: '2027-01-25T09:00', closing: '2027-02-02T09:00' }),
+    eventBody('CAT01', { title: 'Alpha One', fee: 300, opening: '2027-01-23T09:00', closing: '2027-01-25T09:00' }),
+    eventBody('CAT02', { title: 'Beta Two', fee: 100, opening: '2027-01-26T09:00', closing: '2027-01-28T09:00' }),
+    eventBody('CAT03', { title: 'Alpha Three', fee: 200, opening: '2027-01-31T10:00', closing: '2027-02-02T10:00' }),
+    eventBody('CAT04', { title: 'Gamma Four', fee: 200, opening: '2027-02-01T09:00', closing: '2027-02-03T09:00' }),
+    eventBody('CAT05', { title: 'Delta Five', format: 'Competition', fee: 500, opening: '2027-02-05T09:00', closing: '2027-02-07T09:00' }),
+    eventBody('CAT06', { title: 'Epsilon Six', fee: 500, opening: '2027-02-06T09:00', closing: '2027-02-08T09:00' }),
+    eventBody('CAT07', { title: 'Zeta Seven', fee: 50, opening: '2027-02-09T09:00', closing: '2027-02-11T09:00' }),
+    eventBody('CAT08', { title: 'Eta Eight', fee: 1000, opening: '2027-01-31T09:00', closing: '2027-02-02T09:00' }),
   ];
   for (const body of catalog) await createAndPublish(tokens.org2, body);
 
@@ -209,12 +209,12 @@ test('catalog ordering, filters, pagination, home deadlines, state transitions',
   assert.deepEqual(page1.data.events.map((e) => e.code), ['CAT01', 'CAT02', 'CAT05', 'CAT06', 'CAT07', 'CAT08']);
   assert.deepEqual(page1.data.events.map((e) => e.state), ['Closed', 'Closed', 'Upcoming', 'Upcoming', 'Upcoming', 'Open']);
   const page2 = await req('GET', '/api/events?page=2');
-  assert.deepEqual(page2.data.events.map((e) => e.code), ['CAT04', 'CAT03']);
+  assert.deepEqual(page2.data.events.map((e) => e.code), ['CAT03', 'CAT04']);
 
   const feeAsc = await req('GET', '/api/events?sort=feeAsc');
   assert.deepEqual(feeAsc.data.events.map((e) => e.code), ['CAT07', 'CAT02', 'CAT03', 'CAT04', 'CAT01', 'CAT05']);
   const closingDesc = await req('GET', '/api/events?sort=closingDesc');
-  assert.deepEqual(closingDesc.data.events.map((e) => e.code), ['CAT07', 'CAT05', 'CAT06', 'CAT03', 'CAT04', 'CAT08']);
+  assert.deepEqual(closingDesc.data.events.map((e) => e.code), ['CAT07', 'CAT06', 'CAT05', 'CAT04', 'CAT03', 'CAT08']);
 
   const search = await req('GET', `/api/events?search=${encodeURIComponent(' alpha ')}`);
   assert.equal(search.data.total, 2);
@@ -229,19 +229,19 @@ test('catalog ordering, filters, pagination, home deadlines, state transitions',
   const home = await req('GET', '/api/home');
   assert.equal(home.data.totalPublishedEvents, 8);
   assert.equal(home.data.festival.profileId, 'P06');
-  assert.deepEqual(home.data.nextDeadlines.map((e) => e.code), ['CAT08', 'CAT04', 'CAT03']);
+  assert.deepEqual(home.data.nextDeadlines.map((e) => e.code), ['CAT08', 'CAT03', 'CAT04']);
 
   const participantDash = await req('GET', '/api/participant/dashboard', { token: tokens.participant });
-  assert.deepEqual(participantDash.data.openEvents.map((e) => e.code), ['CAT08', 'CAT04', 'CAT03']);
+  assert.deepEqual(participantDash.data.openEvents.map((e) => e.code), ['CAT08', 'CAT03', 'CAT04']);
 });
 
 test('P06 constraint: third overlapping competition rejected, workshop exempt, touching allowed, unpublish frees slot', async () => {
   const comp = (code, opening, closing) => eventBody(code, { format: 'Competition', opening, closing });
-  await createAndPublish(tokens.org1, comp('P06A', '2027-02-05T09:00', '2027-02-10T09:00'));
-  await createAndPublish(tokens.org1, comp('P06B', '2027-02-06T09:00', '2027-02-11T09:00'));
+  await createAndPublish(tokens.org1, comp('P06A', '2027-02-05T09:00', '2027-02-07T09:00'));
+  await createAndPublish(tokens.org1, comp('P06B', '2027-02-05T09:00', '2027-02-07T09:00'));
 
   // Third competition overlapping both at once must be rejected and stay draft.
-  const third = await req('POST', '/api/organizer/events', { token: tokens.org1, body: comp('P06C', '2027-02-07T09:00', '2027-02-12T09:00') });
+  const third = await req('POST', '/api/organizer/events', { token: tokens.org1, body: comp('P06C', '2027-02-06T09:00', '2027-02-08T09:00') });
   assert.equal(third.status, 201);
   const rejected = await req('POST', '/api/organizer/events/P06C/publish', { token: tokens.org1 });
   assert.equal(rejected.status, 409);
@@ -250,10 +250,10 @@ test('P06 constraint: third overlapping competition rejected, workshop exempt, t
   assert.equal(stillDraft.data.event.state, 'Draft');
 
   // Workshops are exempt from the restriction.
-  await createAndPublish(tokens.org1, eventBody('P06W', { opening: '2027-02-07T09:00', closing: '2027-02-12T09:00' }));
+  await createAndPublish(tokens.org1, eventBody('P06W', { opening: '2027-02-06T09:00', closing: '2027-02-08T09:00' }));
 
   // A window opening exactly when P06A closes does not overlap P06A.
-  await createAndPublish(tokens.org1, comp('P06D', '2027-02-10T09:00', '2027-02-13T09:00'));
+  await createAndPublish(tokens.org1, comp('P06D', '2027-02-07T09:00', '2027-02-09T09:00'));
 
   // Unpublishing P06B immediately releases its place, so P06C can publish.
   const unpublished = await req('POST', '/api/organizer/events/P06B/unpublish', { token: tokens.org1 });
@@ -265,21 +265,21 @@ test('P06 constraint: third overlapping competition rejected, workshop exempt, t
   // and the previously published record is preserved.
   const badEdit = await req('PUT', '/api/organizer/events/P06D', {
     token: tokens.org1,
-    body: comp('P06D', '2027-02-09T09:00', '2027-02-13T09:00'),
+    body: comp('P06D', '2027-02-06T09:00', '2027-02-08T09:00'),
   });
   assert.equal(badEdit.status, 409);
   const preserved = await req('GET', '/api/events/P06D');
-  assert.equal(preserved.data.event.opening, '2027-02-10T04:00:00.000Z'); // 09:00 PKT
+  assert.equal(preserved.data.event.opening, '2027-02-07T04:00:00.000Z'); // 09:00 PKT
 
   // The same windows for a different organizer are unaffected.
-  await createAndPublish(tokens.org2, comp('P06X', '2027-02-07T09:00', '2027-02-12T09:00'));
+  await createAndPublish(tokens.org2, comp('P06X', '2027-02-06T09:00', '2027-02-08T09:00'));
 });
 
 test('publish/unpublish timing and edit rules after opening', async () => {
   // Draft whose opening has passed (clock 2027-02-01) cannot be published.
   const late = await req('POST', '/api/organizer/events', {
     token: tokens.org1,
-    body: eventBody('LATE1', { opening: '2027-01-30T09:00', closing: '2027-02-15T09:00' }),
+    body: eventBody('LATE1', { opening: '2027-01-30T09:00', closing: '2027-02-01T09:00' }),
   });
   assert.equal(late.status, 201);
   assert.equal((await req('POST', '/api/organizer/events/LATE1/publish', { token: tokens.org1 })).status, 409);
@@ -303,12 +303,12 @@ test('publish/unpublish timing and edit rules after opening', async () => {
   assert.equal((await req('POST', '/api/organizer/events/CAT03/unpublish', { token: tokens.org2 })).status, 409);
   const feeEdit = await req('PUT', '/api/organizer/events/CAT03', {
     token: tokens.org2,
-    body: eventBody('CAT03', { title: 'Alpha Three', fee: 999, opening: '2027-01-30T09:00', closing: '2027-02-05T09:00' }),
+    body: eventBody('CAT03', { title: 'Alpha Three', fee: 999, opening: '2027-01-31T10:00', closing: '2027-02-02T10:00' }),
   });
   assert.equal(feeEdit.status, 409);
   const titleEdit = await req('PUT', '/api/organizer/events/CAT03', {
     token: tokens.org2,
-    body: eventBody('CAT03', { title: 'Alpha Three Updated', fee: 200, opening: '2027-01-30T09:00', closing: '2027-02-05T09:00' }),
+    body: eventBody('CAT03', { title: 'Alpha Three Updated', fee: 200, opening: '2027-01-31T10:00', closing: '2027-02-02T10:00' }),
   });
   assert.equal(titleEdit.status, 200);
   assert.equal(titleEdit.data.event.title, 'Alpha Three Updated');

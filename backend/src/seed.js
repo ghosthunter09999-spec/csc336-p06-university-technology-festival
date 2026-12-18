@@ -69,15 +69,15 @@ export async function seedDatabase({ reset = false } = {}) {
 
   const events = [
     // Organizer One
-    { code: 'COMP101', title: 'Speed Coding Challenge', description: 'Teams solve timed programming problems.', format: 'Competition', capacity: 30, fee: 1000, opening: at(-5), closing: at(-2), organizer: organizer1._id },
-    { code: 'COMP102', title: 'Robotics Race', description: 'Teams race autonomous robots on the festival track.', format: 'Competition', capacity: 20, fee: 2000, opening: at(-1), closing: at(3), organizer: organizer1._id },
-    { code: 'WORK101', title: 'Web Development Workshop', description: 'Hands-on introduction to building web applications.', format: 'Workshop', capacity: 30, fee: 500, opening: at(-2), closing: at(2), organizer: organizer1._id },
-    { code: 'WORK102', title: 'Data Science Workshop', description: 'Practical data analysis with real datasets.', format: 'Workshop', capacity: 25, fee: 750, opening: at(2), closing: at(5), organizer: organizer1._id },
+    { code: 'COMP101', title: 'Speed Coding Challenge', description: 'Teams solve timed programming problems.', format: 'Competition', capacity: 30, fee: 1000, opening: at(-4), closing: at(-2), organizer: organizer1._id },
+    { code: 'COMP102', title: 'Robotics Race', description: 'Teams race autonomous robots on the festival track.', format: 'Competition', capacity: 20, fee: 2000, opening: at(-1), closing: at(1), organizer: organizer1._id },
+    { code: 'WORK101', title: 'Web Development Workshop', description: 'Hands-on introduction to building web applications.', format: 'Workshop', capacity: 30, fee: 500, opening: at(-1), closing: at(1), organizer: organizer1._id },
+    { code: 'WORK102', title: 'Data Science Workshop', description: 'Practical data analysis with real datasets.', format: 'Workshop', capacity: 25, fee: 750, opening: at(2), closing: at(4), organizer: organizer1._id },
     // Organizer Two
-    { code: 'COMP201', title: 'Hackathon', description: 'Teams build a working prototype in a limited time.', format: 'Competition', capacity: 30, fee: 1500, opening: at(-1), closing: at(4), organizer: organizer2._id },
-    { code: 'COMP202', title: 'Game Development Contest', description: 'Teams present an original playable game.', format: 'Competition', capacity: 15, fee: 1200, opening: at(1), closing: at(6), organizer: organizer2._id },
-    { code: 'WORK201', title: 'Cybersecurity Workshop', description: 'Foundations of securing systems and networks.', format: 'Workshop', capacity: 30, fee: 0, opening: at(-6), closing: at(-3), organizer: organizer2._id },
-    { code: 'WORK202', title: 'Artificial Intelligence Workshop', description: 'Introduction to modern artificial intelligence tools.', format: 'Workshop', capacity: 30, fee: 1000, opening: at(3), closing: at(7), organizer: organizer2._id },
+    { code: 'COMP201', title: 'Hackathon', description: 'Teams build a working prototype in a limited time.', format: 'Competition', capacity: 30, fee: 1500, opening: at(-1), closing: at(1), organizer: organizer2._id },
+    { code: 'COMP202', title: 'Game Development Contest', description: 'Teams present an original playable game.', format: 'Competition', capacity: 15, fee: 1200, opening: at(2), closing: at(4), organizer: organizer2._id },
+    { code: 'WORK201', title: 'Cybersecurity Workshop', description: 'Foundations of securing systems and networks.', format: 'Workshop', capacity: 30, fee: 0, opening: at(-5), closing: at(-3), organizer: organizer2._id },
+    { code: 'WORK202', title: 'Artificial Intelligence Workshop', description: 'Introduction to modern artificial intelligence tools.', format: 'Workshop', capacity: 30, fee: 1000, opening: at(4), closing: at(6), organizer: organizer2._id },
   ];
   await Event.insertMany(events.map((event) => ({ ...event, status: 'published' })));
 
