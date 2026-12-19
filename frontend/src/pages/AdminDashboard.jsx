@@ -165,7 +165,7 @@ export default function AdminDashboard() {
                             />
                           </div>
                           <button
-                            type="button" disabled={Boolean(busy)}
+                            type="button" className="danger" disabled={Boolean(busy)}
                             onClick={() => handleCancelEvent(event)}
                           >
                             {busy === `cancel-${event.code}` ? 'Cancelling…' : 'Cancel Event'}

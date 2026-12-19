@@ -197,7 +197,7 @@ export default function AdminPayments() {
                             {busy === `verify-${payment.id}` ? 'Verifying…' : 'Verify'}
                           </button>
                           <button
-                            type="button" className="secondary" disabled={Boolean(busy)}
+                            type="button" className="danger" disabled={Boolean(busy)}
                             onClick={() => decide(payment, 'reject')}
                           >
                             {busy === `reject-${payment.id}` ? 'Rejecting…' : 'Reject'}
@@ -303,7 +303,7 @@ export default function AdminPayments() {
               onChange={(e) => setCancelForm({ ...cancelForm, reason: e.target.value })} required
             />
           </div>
-          <button type="submit" disabled={Boolean(busy)}>
+          <button type="submit" className="danger" disabled={Boolean(busy)}>
             {busy === 'cancel-event' ? 'Cancelling…' : 'Cancel Event'}
           </button>
         </form>

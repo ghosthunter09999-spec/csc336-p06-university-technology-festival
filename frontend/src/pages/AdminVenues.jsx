@@ -153,7 +153,7 @@ export default function AdminVenues() {
                         Edit
                       </button>
                       <button
-                        type="button" disabled={Boolean(busy)}
+                        type="button" className="danger" disabled={Boolean(busy)}
                         onClick={() => deleteVenue(venue)}
                       >
                         {busy === `delete-${venue.code}` ? 'Deleting…' : 'Delete'}

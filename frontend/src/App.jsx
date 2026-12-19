@@ -75,7 +75,10 @@ function Navigation() {
 
   return (
     <header className="site-header">
-      <Link to="/" className="brand" onClick={close}>University Technology Festival</Link>
+      <Link to="/" className="brand" onClick={close}>
+        <span className="brand-mark" aria-hidden="true">⚡</span>
+        <span className="brand-text">University Technology Festival<span className="brand-sub">Profile P06</span></span>
+      </Link>
       <button type="button" className="menu-button" aria-label="Toggle menu" onClick={() => setOpen(!open)}>
         Menu
       </button>
@@ -92,7 +95,7 @@ function Navigation() {
         {user?.role === 'participant' && <NavLink to="/my-schedule" onClick={close}>My Schedule</NavLink>}
         {user?.role === 'participant' && <NavLink to="/my-statements" onClick={close}>My Statements</NavLink>}
         {user?.role === 'participant' && <NavLink to="/my-results" onClick={close}>My Results</NavLink>}
-        {user?.role === 'participant' && <NavLink to="/notices" onClick={close}>Notices ({unread})</NavLink>}
+        {user?.role === 'participant' && <NavLink to="/notices" onClick={close}>Notices ({unread}){unread > 0 && <span className="unread-dot" aria-hidden="true" />}</NavLink>}
         {(user?.role === 'participant' || user?.role === 'judge') && <NavLink to="/my-profile" onClick={close}>My Profile</NavLink>}
         {user?.role === 'organizer' && <NavLink to="/organizer-dashboard" onClick={close}>Organizer Dashboard</NavLink>}
         {user?.role === 'organizer' && <NavLink to="/manage-events" onClick={close}>Manage Events</NavLink>}
@@ -147,7 +150,9 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <footer className="site-footer">
-        <strong>University Technology Festival</strong> · Profile ID: P06 · Workshops &amp; Competitions
+        <span className="footer-mark" aria-hidden="true">⚡</span>
+        <span className="footer-line"><strong>University Technology Festival</strong> · Profile ID: P06 · Workshops &amp; Competitions</span>
+        <span className="footer-sub">Three days of coding, robotics, hackathons and ideas.</span>
       </footer>
     </>
   );
