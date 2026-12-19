@@ -6,6 +6,11 @@ import {
   validateEventFields, violatesP06, compareCode,
 } from '../utils/festivalLogic.js';
 import { asyncRoute, getFestival } from '../utils/helpers.js';
+import { Entry } from '../models/Registration.js';
+import {
+  withRegistrationLock, registrationSummary, serializeEntry,
+  comparePriority, blockingMembers, withdrawEntry,
+} from '../utils/registration.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('organizer'));
@@ -135,6 +140,64 @@ router.post('/events/:code/unpublish', asyncRoute(async (req, res) => {
   event.status = 'draft'; // Immediately releases its P06 place.
   await event.save();
   res.json({ event: serializeEvent(event, festival.clock) });
+}));
+
+
+// Inspect own event: capacity, occupancy, vacancies, queue size, ordered
+// claims, rosters, entry status and every member blocking a claim.
+router.get('/events/:code/claims', asyncRoute(async (req, res) => {
+  const festival = await getFestival();
+  if (!festival) throw new HttpError(400, 'The festival must be configured first.');
+  const event = await ownEvent(req);
+  const summary = await registrationSummary(event, null);
+  const entries = await Entry.find({ event: event._id });
+  const waiting = entries.filter((e) => e.status === 'waiting').sort(comparePriority);
+  const confirmed = entries.filter((e) => e.status === 'confirmed').sort((a, b) => a.sequence - b.sequence);
+  const history = entries
+    .filter((e) => e.status === 'withdrawn' || e.status === 'expired')
+    .sort((a, b) => a.sequence - b.sequence);
+  const withBlockers = async (entry, position = null) => ({
+    ...serializeEntry(entry),
+    position,
+    blockingMembers: entry.status === 'waiting' ? await blockingMembers(entry.roster) : [],
+  });
+  const waitingClaims = [];
+  for (let i = 0; i < waiting.length; i += 1) waitingClaims.push(await withBlockers(waiting[i], i + 1));
+  const confirmedClaims = [];
+  for (const entry of confirmed) confirmedClaims.push(await withBlockers(entry));
+  const historyClaims = [];
+  for (const entry of history) historyClaims.push(await withBlockers(entry));
+  res.json({
+    festival: serializeFestival(festival),
+    event: { ...serializeEvent(event, festival.clock), registration: summary },
+    capacity: summary.capacity,
+    occupancy: summary.occupancy,
+    vacancies: summary.vacancies,
+    queueSize: summary.queueSize,
+    // Eligible waiting entries precede new applicants; waiting claims are
+    // listed first, in P06 priority order.
+    claims: [...waitingClaims, ...confirmedClaims, ...historyClaims],
+    waiting: waitingClaims,
+    confirmed: confirmedClaims,
+    history: historyClaims,
+  });
+}));
+
+// Event owner withdraws an active entry; a reason is required.
+router.post('/events/:code/entries/:entryId/withdraw', asyncRoute(async (req, res) => {
+  const result = await withRegistrationLock(async () => {
+    const festival = await getFestival();
+    if (!festival) throw new HttpError(400, 'The festival must be configured first.');
+    const event = await ownEvent(req);
+    const entry = await Entry.findById(req.params.entryId).catch(() => null);
+    if (!entry || !entry.event.equals(event._id)) throw new HttpError(404, 'Entry not found for this event.');
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (entry.status !== 'withdrawn' && !reason) {
+      throw new HttpError(400, 'The event owner must give a reason to withdraw an entry.');
+    }
+    return withdrawEntry({ festival, entry, actor: req.user, reason });
+  });
+  res.json({ entry: serializeEntry(result.entry), repeated: result.repeated });
 }));
 
 export default router;

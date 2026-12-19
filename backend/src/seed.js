@@ -3,6 +3,7 @@ import { pathToFileURL } from 'url';
 import Event from './models/Event.js';
 import Festival from './models/Festival.js';
 import User from './models/User.js';
+import { Team, Invitation, Entry, Notice, Counter } from './models/Registration.js';
 import { createUserAccount, normalizeEmail } from './utils/helpers.js';
 import { parseDateTime, addDaysToDateString, pktDateString } from './utils/time.js';
 
@@ -12,10 +13,32 @@ function requiredSeedPassword(name) {
   return value;
 }
 
-async function getOrCreateSeedUser({ name, email, password, role }) {
+async function getOrCreateSeedUser({ name, email, password, role, university = '', academicDivision = '' }) {
   const existing = await User.findOne({ email: normalizeEmail(email) });
   if (existing) return existing;
-  return createUserAccount({ name, email, password, role });
+  return createUserAccount({ name, email, password, role, university, academicDivision });
+}
+
+// Dedicated participant for Task 2 assessment, created only when both
+// SEED_PARTICIPANT_EMAIL and SEED_PARTICIPANT_PASSWORD are provided.
+// Credentials come from the environment, never from code.
+async function ensureSeedParticipant() {
+  const email = process.env.SEED_PARTICIPANT_EMAIL;
+  const password = process.env.SEED_PARTICIPANT_PASSWORD;
+  if (!email && !password) return null;
+  if (!email || !password) {
+    throw new Error('SEED_PARTICIPANT_EMAIL and SEED_PARTICIPANT_PASSWORD must both be set to seed the participant.');
+  }
+  const existing = await User.findOne({ email: normalizeEmail(email) });
+  if (existing) return existing.role === 'participant' ? existing : null;
+  return createUserAccount({
+    name: process.env.SEED_PARTICIPANT_NAME || 'Festival Participant',
+    email,
+    password,
+    role: 'participant',
+    university: process.env.SEED_PARTICIPANT_UNIVERSITY || 'University',
+    academicDivision: 'B',
+  });
 }
 
 // Seeds a configured festival, an admin, two organizers and eight published
@@ -27,9 +50,21 @@ async function getOrCreateSeedUser({ name, email, password, role }) {
 export async function seedDatabase({ reset = false } = {}) {
   const existingFestival = await Festival.findOne({ key: 'festival' });
   if (existingFestival && !reset) {
-    return { seeded: false, reason: 'Festival already configured; set SEED_RESET=true to re-seed.' };
+    // Festival already configured; still ensure the dedicated Task 2
+    // participant exists when its environment variables are provided.
+    const participant = await ensureSeedParticipant();
+    return {
+      seeded: false,
+      reason: 'Festival already configured; set SEED_RESET=true to re-seed.',
+      participant: participant ? participant.email : null,
+    };
   }
   if (reset) {
+    await Entry.deleteMany({});
+    await Invitation.deleteMany({});
+    await Notice.deleteMany({});
+    await Team.deleteMany({});
+    await Counter.deleteMany({});
     await Event.deleteMany({});
     await Festival.deleteMany({});
     await User.deleteMany({});
@@ -81,10 +116,12 @@ export async function seedDatabase({ reset = false } = {}) {
   ];
   await Event.insertMany(events.map((event) => ({ ...event, status: 'published' })));
 
+  const participant = await ensureSeedParticipant();
   return {
     seeded: true,
     festival: { title: festival.title, firstDate, clock: clock.toISOString() },
-    accounts: [admin.email, organizer1.email, organizer2.email],
+    accounts: [admin.email, organizer1.email, organizer2.email, ...(participant ? [participant.email] : [])],
+    participant: participant ? participant.email : null,
     eventCodes: events.map((event) => event.code),
   };
 }

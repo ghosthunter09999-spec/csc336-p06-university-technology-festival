@@ -7,6 +7,7 @@ import authRoutes from './routes/authRoutes.js';
 import publicRoutes from './routes/publicRoutes.js';
 import organizerRoutes from './routes/organizerRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
+import participantRoutes from './routes/participantRoutes.js';
 
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || true }));
@@ -16,6 +17,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api', publicRoutes);
 app.use('/api/organizer', organizerRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/participant', participantRoutes);
 
 // When run as a long-lived server (npm start) the backend also serves the
 // built frontend. On Vercel the built SPA is served from the CDN instead

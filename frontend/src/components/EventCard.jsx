@@ -33,6 +33,12 @@ export default function EventCard({ event }) {
       <p>Format: {event.format}</p>
       <p>Entry Fee: PKR {event.fee}</p>
       <p>Closing: {formatDateTime(event.closing)}</p>
+      {event.registration && (
+        <p>
+          Vacancies: {event.registration.vacancies} · Queue Size: {event.registration.queueSize}
+          {event.registration.myStatus ? ` · My Status: ${event.registration.myStatus}` : ''}
+        </p>
+      )}
     </article>
   );
 }

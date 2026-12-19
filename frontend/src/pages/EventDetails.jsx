@@ -1,23 +1,47 @@
-import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import { api, formatDateTime } from '../services/api.js';
 import { eventImage } from '../components/EventCard.jsx';
+import { useAuth } from '../services/AuthContext.jsx';
 
 export default function EventDetails() {
   const { code } = useParams();
+  const { user } = useAuth();
   const [event, setEvent] = useState(null);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
 
-  useEffect(() => {
+  const load = useCallback(() => {
     api(`/events/${code}`)
       .then((data) => setEvent(data.event))
       .catch((err) => setError(err.message));
   }, [code]);
+  useEffect(load, [load]);
+
+  async function requestPlace() {
+    setError('');
+    setSuccess('');
+    try {
+      const data = await api(`/participant/events/${code}/enter`, { method: 'POST' });
+      setSuccess(data.entry.status === 'confirmed'
+        ? 'You are confirmed for this event.'
+        : 'You are on the waiting list for this event.');
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  const registration = event?.registration;
+  const isParticipant = user?.role === 'participant';
+  const hasActiveEntry = registration
+    && (registration.myStatus === 'confirmed' || registration.myStatus === 'waiting');
 
   return (
     <main className="page">
       <h1>Event Details</h1>
       {error && <p className="error">{error}</p>}
+      {success && <p className="success">{success}</p>}
       {!event && !error && <p>Loading…</p>}
       {event && (
         <>
@@ -33,7 +57,34 @@ export default function EventDetails() {
           <dt>Closing</dt><dd>{formatDateTime(event.closing)}</dd>
           <dt>Organizer</dt><dd>{event.organizerName}</dd>
           <dt>Registration State</dt><dd>{event.state}</dd>
+          {registration && <><dt>Occupancy</dt><dd>{registration.occupancy}</dd></>}
+          {registration && <><dt>Vacancies</dt><dd>{registration.vacancies}</dd></>}
+          {registration && <><dt>Queue Size</dt><dd>{registration.queueSize}</dd></>}
+          {registration?.myStatus && <><dt>My Status</dt><dd>{registration.myStatus}</dd></>}
         </dl>
+        {isParticipant && event.state === 'Open' && event.format === 'Workshop' && !hasActiveEntry && (
+          <div className="actions">
+            <button type="button" onClick={requestPlace}>
+              {registration.vacancies > 0 ? 'Request a Place' : 'Join Waiting List'}
+            </button>
+          </div>
+        )}
+        {isParticipant && event.state === 'Open' && event.format === 'Competition' && (
+          <div className="actions">
+            <Link className="button" to="/my-teams">Form or Enter a Team</Link>
+          </div>
+        )}
+        {isParticipant && hasActiveEntry && (
+          <div className="actions">
+            <Link className="button secondary" to="/my-entries">My Entries</Link>
+          </div>
+        )}
+        {!user && event.state === 'Open' && (
+          <div className="actions">
+            <Link className="button" to="/sign-in">Sign In</Link>
+            <Link className="button secondary" to="/register">Register</Link>
+          </div>
+        )}
         </>
       )}
     </main>

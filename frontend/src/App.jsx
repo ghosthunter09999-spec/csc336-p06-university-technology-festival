@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { useAuth } from './services/AuthContext.jsx';
 import Home from './pages/Home.jsx';
@@ -12,6 +12,11 @@ import OrganizerDashboard from './pages/OrganizerDashboard.jsx';
 import ManageEvents from './pages/ManageEvents.jsx';
 import AdminDashboard from './pages/AdminDashboard.jsx';
 import Users from './pages/Users.jsx';
+import MyEntries from './pages/MyEntries.jsx';
+import MyTeams from './pages/MyTeams.jsx';
+import Notices from './pages/Notices.jsx';
+import OrganizerClaims from './pages/OrganizerClaims.jsx';
+import { api } from './services/api.js';
 
 function Protected({ roles, children }) {
   const { user } = useAuth();
@@ -37,7 +42,15 @@ function Navigation() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
   const close = () => setOpen(false);
+
+  useEffect(() => {
+    if (user?.role !== 'participant') { setUnread(0); return; }
+    api('/participant/notices')
+      .then((data) => setUnread(data.unreadCount))
+      .catch(() => setUnread(0));
+  }, [user]);
 
   function handleSignOut() {
     signOut();
@@ -57,6 +70,9 @@ function Navigation() {
         {!user && <NavLink to="/register" onClick={close}>Register</NavLink>}
         {!user && <NavLink to="/sign-in" onClick={close}>Sign In</NavLink>}
         {user?.role === 'participant' && <NavLink to="/participant-dashboard" onClick={close}>Participant Dashboard</NavLink>}
+        {user?.role === 'participant' && <NavLink to="/my-entries" onClick={close}>My Entries</NavLink>}
+        {user?.role === 'participant' && <NavLink to="/my-teams" onClick={close}>My Teams</NavLink>}
+        {user?.role === 'participant' && <NavLink to="/notices" onClick={close}>Notices{unread > 0 ? ` (${unread})` : ''}</NavLink>}
         {(user?.role === 'participant' || user?.role === 'judge') && <NavLink to="/my-profile" onClick={close}>My Profile</NavLink>}
         {user?.role === 'organizer' && <NavLink to="/organizer-dashboard" onClick={close}>Organizer Dashboard</NavLink>}
         {user?.role === 'organizer' && <NavLink to="/manage-events" onClick={close}>Manage Events</NavLink>}
@@ -85,6 +101,10 @@ export default function App() {
         <Route path="/manage-events" element={<Protected roles={['organizer']}><ManageEvents /></Protected>} />
         <Route path="/admin-dashboard" element={<Protected roles={['admin']}><AdminDashboard /></Protected>} />
         <Route path="/users" element={<Protected roles={['admin']}><Users /></Protected>} />
+        <Route path="/my-entries" element={<Protected roles={['participant']}><MyEntries /></Protected>} />
+        <Route path="/my-teams" element={<Protected roles={['participant']}><MyTeams /></Protected>} />
+        <Route path="/notices" element={<Protected roles={['participant']}><Notices /></Protected>} />
+        <Route path="/manage-events/:code/claims" element={<Protected roles={['organizer']}><OrganizerClaims /></Protected>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <footer className="site-footer">

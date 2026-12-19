@@ -9,6 +9,29 @@ admin-controlled stored festival clock (Pakistan time), and the P06 rule
 that at most two published Competitions of the same organizer may have
 registration windows open at any one instant (Workshops exempt).
 
+## Task 2 registration system
+
+On top of Task 1, the Task 2 (P06) registration system provides: solo
+Workshop entries and team Competition entries (captain-formed teams of
+3–5 accepted members including the captain, submitted by the captain
+only), one place per entry against capacity, vacancies / queue size /
+own status on every event, a maximum of 5 confirmed entries per
+participant across the festival (including closed events; waiting
+consumes no allowance), waiting-list priority Division C, then B, then
+A with earlier waiting requests first inside a division, invitations
+by email with accept / decline / revoke / expiry records, roster and
+captaincy locking while an entry is active, withdrawal (owner must give
+a reason) with settlement of eligible waiting claims across open events
+in ascending event-code order, entry history, dated notices with
+persistent read status, and clock-driven expiry of waiting entries and
+outstanding invitations at each closing time. New views: My Entries,
+My Teams, Notices, and the organizer Event Claims view.
+
+A dedicated participant account for assessment is seeded when
+`SEED_PARTICIPANT_EMAIL` and `SEED_PARTICIPANT_PASSWORD` (and optionally
+`SEED_PARTICIPANT_NAME`) are set in the environment; its credentials are
+submitted privately and are not stored in this repository.
+
 ## Test Accounts (for assessment)
 
 Live website: https://university-festival-tech.vercel.app

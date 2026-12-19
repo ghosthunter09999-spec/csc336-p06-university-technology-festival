@@ -172,6 +172,7 @@ export default function ManageEvents() {
                 <td>
                   <div className="actions" style={{ marginTop: 0 }}>
                     <button type="button" className="secondary" onClick={() => startEdit(event)}>Edit</button>
+                    <Link className="button secondary" to={`/manage-events/${event.code}/claims`}>Claims</Link>
                     {event.status === 'draft'
                       ? <button type="button" onClick={() => handlePublishToggle(event)}>Publish</button>
                       : <button type="button" onClick={() => handlePublishToggle(event)}>Unpublish</button>}

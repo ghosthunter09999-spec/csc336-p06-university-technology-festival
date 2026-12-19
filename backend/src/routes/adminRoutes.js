@@ -6,6 +6,7 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import { HttpError, serializeFestival, serializeEvent, eventState, compareCode } from '../utils/festivalLogic.js';
 import { asyncRoute, createUserAccount, getFestival } from '../utils/helpers.js';
 import { parseDateTime, isValidDateString, festivalStartInstant } from '../utils/time.js';
+import { withRegistrationLock, applyClosings } from '../utils/registration.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('admin'));
@@ -86,8 +87,12 @@ router.post('/advance-clock', asyncRoute(async (req, res) => {
   if (!(parsed > festival.clock)) {
     throw new HttpError(409, 'The stored clock advances only when a later date and time is selected.');
   }
+  const oldClock = festival.clock;
   festival.clock = parsed;
   await festival.save();
+  // Every closing time crossed takes effect: outstanding invitations and
+  // waiting entries expire, waiting teams unlock, confirmations stand.
+  await withRegistrationLock(() => applyClosings(oldClock, parsed));
   res.json({ festival: serializeFestival(festival) });
 }));
 

@@ -5,22 +5,23 @@ import {
   HttpError, serializeEvent, serializeFestival, eventState, compareCode,
 } from '../utils/festivalLogic.js';
 import { asyncRoute, getFestival } from '../utils/helpers.js';
+import { registrationSummary, enrichEvents } from '../utils/registration.js';
 
 const router = Router();
 const PAGE_SIZE = 6;
 const STATE_ORDER = { Closed: 0, Upcoming: 1, Open: 2 };
 
-router.get('/home', asyncRoute(async (req, res) => {
+router.get('/home', optionalAuth, asyncRoute(async (req, res) => {
   const festival = await getFestival();
   if (!festival) {
     return res.json({ festival: null, totalPublishedEvents: 0, nextDeadlines: [] });
   }
   const published = await Event.find({ status: 'published' }).populate('organizer', 'name');
-  const nextDeadlines = published
+  const deadlineEvents = published
     .filter((event) => event.closing > festival.clock)
     .sort((a, b) => a.closing - b.closing || compareCode(a, b))
-    .slice(0, 3)
-    .map((event) => serializeEvent(event, festival.clock));
+    .slice(0, 3);
+  const nextDeadlines = await enrichEvents(deadlineEvents, festival.clock, req.user, serializeEvent);
   res.json({
     festival: serializeFestival(festival),
     totalPublishedEvents: published.length,
@@ -28,7 +29,7 @@ router.get('/home', asyncRoute(async (req, res) => {
   });
 }));
 
-router.get('/events', asyncRoute(async (req, res) => {
+router.get('/events', optionalAuth, asyncRoute(async (req, res) => {
   const festival = await getFestival();
   const clock = festival ? festival.clock : new Date(0);
   const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
@@ -69,7 +70,7 @@ router.get('/events', asyncRoute(async (req, res) => {
   const pageEvents = events.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   res.json({
     festival: serializeFestival(festival),
-    events: pageEvents.map((event) => serializeEvent(event, clock)),
+    events: await enrichEvents(pageEvents, clock, req.user, serializeEvent),
     total,
     page,
     totalPages,
@@ -89,19 +90,13 @@ router.get('/events/:code', optionalAuth, asyncRoute(async (req, res) => {
       throw new HttpError(403, 'Draft events are visible only to their owner and the administrator.');
     }
   }
-  res.json({ festival: serializeFestival(festival), event: serializeEvent(event, clock) });
-}));
-
-// Participant Dashboard: open events and the stored clock.
-router.get('/participant/dashboard', requireAuth, requireRole('participant'), asyncRoute(async (req, res) => {
-  const festival = await getFestival();
-  const clock = festival ? festival.clock : new Date(0);
-  const published = await Event.find({ status: 'published' }).populate('organizer', 'name');
-  const openEvents = published
-    .filter((event) => eventState(event, clock) === 'Open')
-    .sort((a, b) => a.closing - b.closing || compareCode(a, b))
-    .map((event) => serializeEvent(event, clock));
-  res.json({ festival: serializeFestival(festival), openEvents });
+  res.json({
+    festival: serializeFestival(festival),
+    event: {
+      ...serializeEvent(event, clock),
+      registration: await registrationSummary(event, req.user),
+    },
+  });
 }));
 
 export default router;
