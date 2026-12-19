@@ -32,19 +32,56 @@ A dedicated participant account for assessment is seeded when
 `SEED_PARTICIPANT_NAME`) are set in the environment; its credentials are
 submitted privately and are not stored in this repository.
 
+## Final Task 3 program, payments, attendance and judging
+
+On top of Tasks 1 and 2, the Final Task 3 (P06) system provides: a public
+program browsable by festival day and venue with remaining places
+(unscheduled published events stay available for registration), venues
+with seat counts (a Workshop needs one seat per advertised place, a
+Competition needs 5 seats per team it can admit), organizer scheduling
+09:00-18:00 Pakistan time on the hour or half hour with venue,
+participant and judge overlap protection and optimistic allocation
+versions, one invoice per confirmed entry with a 15% discount when the
+original confirmation is strictly before the registration midpoint,
+simulated full-balance payments verified or rejected by the administrator,
+refunds (80% voluntary withdrawal, 100% organizer withdrawal, fully
+refundable on cancellation, payable in installments), attendance fixed
+and finalized per scheduled event (only fully settled entries may be
+present), three distinct judges per scheduled competition, qualification
+(captain plus at least 75% of the roster present), Design / Execution /
+Impact scoring weighted 20% / 35% / 45% with versioned published rankings,
+captain appeals within 24 festival hours with administrator rulings and
+republished rankings, financial reports, and an administrator audit trail
+(actor or System, festival time, before-and-after values). New views:
+Program, Results, My Schedule, My Statements, My Results, organizer
+Program / Attendance / Judges, Judge evaluations, and administrator
+Venues, Payments, Reports, Appeals and Audit.
+
+API base URL: https://university-festival-tech.vercel.app/api
+All API operations used by the application are documented in
+[API.md](API.md).
+
+Three dedicated judge accounts for assessment are seeded when
+`SEED_JUDGE1/2/3_EMAIL` and `SEED_JUDGE1/2/3_PASSWORD` are set in the
+environment.
+
 ## Test Accounts (for assessment)
 
 Live website: https://university-festival-tech.vercel.app
+
+API base URL: https://university-festival-tech.vercel.app/api
 
 | Role | Email (username) | Password |
 | --- | --- | --- |
 | Admin | admin@festival.local | P06-Admin-7392-Kx |
 | Organizer 1 | organizer1@festival.local | P06-Org1-4815-Mq |
 | Organizer 2 | organizer2@festival.local | P06-Org2-9264-Zr |
-| Participant | participant@test.local | Participant-123 |
-| Judge | judge@test.local | Judge-12345 |
+| Participant | participant@festival.local | P06-Part-8584-nb |
+| Judge 1 | judge1@festival.local | P06-Judge1-6024-Qf |
+| Judge 2 | judge2@festival.local | P06-Judge2-7519-dy |
+| Judge 3 | judge3@festival.local | P06-Judge3-9278-uJ |
 
-Submitted by: Mohsin Yaseen (FA24-BSE-058) — CSC336 Web Technologies, Task 1, Profile P06.
+Submitted by: Mohsin Yaseen (FA24-BSE-058) — CSC336 Web Technologies, Final Task 3, Profile P06.
 
 ## Project structure
 
