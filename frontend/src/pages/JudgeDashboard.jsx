@@ -129,7 +129,6 @@ function JudgeCompetitionDetail({ code }) {
   useEffect(load, [load]);
 
   const canScore = Boolean(data?.attendanceFinal && !data?.published);
-  const excluded = (data?.teams || []).filter((team) => !team.eligible);
 
   return (
     <>
@@ -161,19 +160,6 @@ function JudgeCompetitionDetail({ code }) {
               onSaved={setData}
             />
           ))}
-          {excluded.length > 0 && (
-            <>
-              <h3>Excluded Teams</h3>
-              <ul>
-                {excluded.map((team) => (
-                  <li key={team.entryId}>
-                    {team.teamName || team.captain.name}
-                    {team.reason ? ` — ${team.reason}` : ''}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
         </>
       )}
     </>

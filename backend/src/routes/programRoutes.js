@@ -292,6 +292,16 @@ programParticipantRoutes.post('/entries/:id/payments', asyncRoute(async (req, re
       throw new HttpError(409, 'This payment reference has already been used; a fresh reference is required.');
     }
 
+    // A payment reference cannot reuse a refund transaction ID either.
+    const reusedTransaction = await RefundInstallment.findOne({
+      transactionIdNormalized: normalizeReference(reference),
+    });
+    if (reusedTransaction) {
+      throw new HttpError(409, 'This payment reference was already used for a different operation; a fresh reference is required.');
+    }
+    if (entry.status !== 'confirmed') {
+      throw new HttpError(409, 'Payments may be submitted only for a confirmed entry.');
+    }
     const invoice = await ensureInvoice(entry, null, festival.clock);
     if (!invoice) throw new HttpError(409, 'This entry is not confirmed, so it has no invoice.');
     if (invoice.status === 'void') {
@@ -510,17 +520,39 @@ programOrganizerRoutes.put('/events/:code/allocation', asyncRoute(async (req, re
     const prior = await checkIdempotency(key, 'allocation', fingerprint);
     if (prior) return { ...prior.result, repeated: true };
 
+    // Identical-target retry is a no-op success returning the current
+    // allocation, even when based on an old version: no version bump,
+    // no notices, no repeated effects.
+    if (existing && existing.venue.equals(venue._id) && existing.day === day
+      && existing.startMinutes === startMinutes && existing.endMinutes === endMinutes) {
+      return {
+        allocation: await serializeAllocation(existing, event),
+        repeated: true,
+      };
+    }
     if (existing && existing.attendanceStatus !== 'not-open') {
       throw new HttpError(409, 'Attendance has opened, so the venue and session are fixed.');
     }
     if (existing && existing.resultsPublishedAt) {
       throw new HttpError(409, 'Results are published, so the session is locked.');
     }
-    // Optimistic concurrency: a change based on an obsolete version is
-    // rejected even when the requested time is otherwise available.
+    // Optimistic concurrency: moving an existing allocation requires the
+    // current expectedVersion; a change based on an obsolete (or missing)
+    // version is rejected even when the requested time is otherwise
+    // available. First allocation needs no version (0 when sent).
+    const currentVersion = existing ? existing.version : 0;
+    if (existing && (body.expectedVersion === undefined || body.expectedVersion === null)) {
+      throw conflictError(
+        'Moving an existing allocation requires expectedVersion matching the current allocation version. Retrieve the current allocation and try again.',
+        {
+          obsolete: true,
+          currentVersion,
+          allocation: await serializeAllocation(existing, event),
+        }
+      );
+    }
     if (body.expectedVersion !== undefined && body.expectedVersion !== null) {
       const expected = Number(body.expectedVersion);
-      const currentVersion = existing ? existing.version : 0;
       if (!Number.isInteger(expected) || expected !== currentVersion) {
         throw conflictError(
           'This change is based on an obsolete version of the session. Retrieve the current allocation and try again.',
@@ -531,14 +563,6 @@ programOrganizerRoutes.put('/events/:code/allocation', asyncRoute(async (req, re
           }
         );
       }
-    }
-    // Identical re-submission is a no-op: no version bump, no notices.
-    if (existing && existing.venue.equals(venue._id) && existing.day === day
-      && existing.startMinutes === startMinutes && existing.endMinutes === endMinutes) {
-      return {
-        allocation: await serializeAllocation(existing, event),
-        repeated: true,
-      };
     }
     const conflicts = await allocationConflicts({
       event, venue, day, startMinutes, endMinutes,
@@ -616,12 +640,9 @@ programOrganizerRoutes.put('/events/:code/judges', asyncRoute(async (req, res) =
     if (!allocation) {
       throw new HttpError(409, 'Allocate the competition to a venue and session before assigning judges.');
     }
-    if (allocation.attendanceStatus !== 'not-open') {
-      throw new HttpError(409, 'Attendance has opened, so judge assignments are fixed.');
-    }
-    if (allocation.resultsPublishedAt) {
-      throw new HttpError(409, 'Results are published, so judge assignments are locked.');
-    }
+    // Assignments become fixed only when the first evaluation is
+    // submitted, so judges may be assigned or changed after attendance
+    // opens (and even after it is final) until then.
     const submitted = await Evaluation.findOne({ event: event._id, 'versions.0': { $exists: true } });
     if (submitted) {
       throw new HttpError(409, 'Assignments became fixed when the first evaluation was submitted.');
@@ -766,7 +787,17 @@ programOrganizerRoutes.put('/events/:code/attendance', asyncRoute(async (req, re
     if (!decisions) throw new HttpError(400, 'Decisions must be a list of {entryId, userId, present}.');
     const confirmed = await Entry.find({ event: event._id, status: 'confirmed' });
     const byId = new Map(confirmed.map((entry) => [entry._id.toString(), entry]));
-    // Validate everything before changing anything.
+    // Validate everything before changing anything. Two conflicting
+    // decisions for the same member in one request are rejected outright;
+    // there is no last-one-wins.
+    const seenDecisions = new Map();
+    for (const decision of decisions) {
+      const key = `${String(decision?.entryId || '')}:${String(decision?.userId || '')}`;
+      if (seenDecisions.has(key) && seenDecisions.get(key) !== decision?.present) {
+        throw new HttpError(400, 'Conflicting attendance decisions for the same member in one request are not allowed.');
+      }
+      seenDecisions.set(key, decision?.present);
+    }
     const cleaned = [];
     for (const decision of decisions) {
       const entry = byId.get(String(decision?.entryId || ''));
@@ -1174,8 +1205,21 @@ programAdminRoutes.post('/events/:code/cancel', asyncRoute(async (req, res) => {
     // Release venue and judges; remove the session from active schedules.
     if (allocation) await Allocation.deleteOne({ _id: allocation._id });
 
+    const releasedAllocation = allocation ? {
+      venueCode: allocation.venueCode,
+      day: allocation.day,
+      start: minutesToTime(allocation.startMinutes),
+      end: minutesToTime(allocation.endMinutes),
+      judgesReleased: allocation.judges.length,
+      version: allocation.version,
+    } : null;
+    let entriesWithdrawn = 0;
+    let invitationsExpired = 0;
+    let pendingPaymentsVoided = 0;
+    let verifiedRefundable = 0;
     // End all pending invitations.
     const invitations = await Invitation.find({ event: event._id, status: 'outstanding' });
+    invitationsExpired = invitations.length;
     for (const invitation of invitations) {
       invitation.status = 'expired';
       invitation.resolvedAt = clock;
@@ -1189,6 +1233,7 @@ programAdminRoutes.post('/events/:code/cancel', asyncRoute(async (req, res) => {
     const affected = new Map(); // userId -> {entry, refundChanged, entitlement}
     for (const entry of entries) {
       const wasActive = entry.status === 'confirmed' || entry.status === 'waiting';
+      if (wasActive) entriesWithdrawn += 1;
       if (wasActive) {
         entry.status = 'withdrawn';
         entry.withdrawnAt = clock;
@@ -1206,6 +1251,7 @@ programAdminRoutes.post('/events/:code/cancel', asyncRoute(async (req, res) => {
             payment.verifiedBeforeCancellation = true;
             await payment.save();
           } else if (payment.status === 'pending') {
+            pendingPaymentsVoided += 1;
             payment.status = 'void';
             payment.pendingAtCancellation = true;
             payment.decidedAt = clock;
@@ -1218,6 +1264,7 @@ programAdminRoutes.post('/events/:code/cancel', asyncRoute(async (req, res) => {
           }
         }
         const previousEntitlement = invoice.refundEntitlement;
+        verifiedRefundable += invoice.verifiedAmount;
         invoice.refundEntitlement = invoice.verifiedAmount;
         invoice.status = 'void';
         await invoice.save();
@@ -1256,7 +1303,14 @@ programAdminRoutes.post('/events/:code/cancel', asyncRoute(async (req, res) => {
       after: {
         event: serializeEvent(event, clock),
         allocation: null,
+        releasedAllocation,
+        cancelledAt: clock.toISOString(),
+        reason,
         affectedEntrants: affected.size,
+        entriesWithdrawn,
+        invitationsExpired,
+        pendingPaymentsVoided,
+        verifiedRefundable,
       },
     });
 
@@ -1459,13 +1513,27 @@ programAdminRoutes.get('/audit', asyncRoute(async (req, res) => {
   const filter = {};
   if (req.query.eventCode) filter.eventCode = req.query.eventCode;
   if (req.query.action) filter.action = req.query.action;
-  const logs = await AuditLog.find(filter).sort({ sequence: -1 }).limit(500);
+  const limitParam = req.query.limit === undefined ? 1000 : Number(req.query.limit);
+  const offsetParam = req.query.offset === undefined ? 0 : Number(req.query.offset);
+  if (!Number.isInteger(limitParam) || limitParam < 1 || limitParam > 5000) {
+    throw new HttpError(400, 'Audit limit must be a whole number from 1 to 5000.');
+  }
+  if (!Number.isInteger(offsetParam) || offsetParam < 0) {
+    throw new HttpError(400, 'Audit offset must be a whole number of 0 or more.');
+  }
+  const total = await AuditLog.countDocuments(filter);
+  const logs = await AuditLog.find(filter).sort({ sequence: -1 })
+    .skip(offsetParam).limit(limitParam);
   const actions = await AuditLog.distinct('action');
   res.json({
     festival: serializeFestival(festival),
     actions: actions.sort(),
     audit: logs.map(serializeAudit),
     entries: logs.map(serializeAudit),
+    total,
+    limit: limitParam,
+    offset: offsetParam,
+    hasMore: offsetParam + logs.length < total,
   });
 }));
 
@@ -1638,7 +1706,8 @@ async function judgePayload(req, event, allocation, festival) {
   const qualification = await qualificationFor(event);
   const evaluations = await Evaluation.find({ event: event._id, judge: req.user._id });
   const byEntry = new Map(evaluations.map((e) => [e.entry.toString(), e]));
-  const teams = qualification.entries.map((q) => {
+  // A judge sees only eligible teams: no excluded rosters or reasons.
+  const teams = qualification.eligible.map((q) => {
     const evaluation = byEntry.get(q.entry._id.toString());
     const submitted = currentScores(evaluation);
     return {
@@ -1801,6 +1870,15 @@ programJudgeRoutes.post('/competitions/:code/evaluations', asyncRoute(async (req
       event: event._id, entry: entry._id, judge: req.user._id,
     });
     const before = evaluation ? currentScores(evaluation) : null;
+    // Identical resubmission is a no-op: no new version, no audit entry.
+    if (before && CRITERIA.every((criterion) => before[criterion] === scores[criterion])) {
+      if (evaluation.draft) {
+        evaluation.draft = null;
+        evaluation.draftUpdatedAt = null;
+        await evaluation.save();
+      }
+      return judgePayload(req, event, allocation, festival);
+    }
     if (!evaluation) {
       evaluation = await Evaluation.create({
         event: event._id, eventCode: event.code, entry: entry._id,
@@ -1813,11 +1891,14 @@ programJudgeRoutes.post('/competitions/:code/evaluations', asyncRoute(async (req
     evaluation.draft = null;
     evaluation.draftUpdatedAt = null;
     await evaluation.save();
+    // Unpublished scores stay private to their author, audit included.
     await audit({
       eventCode: event.code, action: 'evaluation-submitted', actor: req.user,
       at: festival.clock,
-      before: before ? { entryId: entry._id.toString(), scores: before } : null,
-      after: { entryId: entry._id.toString(), scores, version: evaluation.versions.length },
+      before: before
+        ? { entryId: entry._id.toString(), scores: 'redacted', version: evaluation.versions.length - 1 }
+        : null,
+      after: { entryId: entry._id.toString(), scores: 'redacted', version: evaluation.versions.length },
     });
     return judgePayload(req, event, allocation, festival);
   });

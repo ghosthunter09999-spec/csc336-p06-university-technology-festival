@@ -1,6 +1,8 @@
 # API Operations
 
-Base URL: `/api` (on the deployed site, `https://<site>/api`).
+Base URL: `https://university-festival-tech.vercel.app/api`
+(site: `https://university-festival-tech.vercel.app`). Paths below are
+relative to that base URL.
 All requests and responses are JSON. Authenticated requests send
 `Authorization: Bearer <token>` from sign-in/registration. Roles are enforced
 by the server: `participant`, `organizer`, `admin`, `judge`. All recorded
@@ -59,16 +61,16 @@ activity times use the stored festival clock. Errors return
 |---|---|---|
 | GET | `/organizer/dashboard` · `/organizer/events?search=` | own counts/events |
 | POST | `/organizer/events` · PUT `/organizer/events/:code` | create/edit (code immutable; cancelled events cannot be edited; capacity increase breaking an allocation's seat need is rejected, reduction preserves it) |
-| POST | `/organizer/events/:code/publish` · `/unpublish` | before opening only; cancelled cannot reopen |
+| POST | `/organizer/events/:code/publish` · `/unpublish` | before opening only; cancelled cannot reopen; an allocated event cannot be unpublished while its allocation exists |
 | GET | `/organizer/events/:code/claims` | occupancy, queue, rosters, blocking members, schedule conflicts |
 | POST | `/organizer/events/:code/entries/:entryId/withdraw` | `{reason}` required; 100% refund entitlement |
 | GET | `/organizer/venues` · GET `/organizer/judges` | pickers |
 | GET | `/organizer/events/:code/allocation` | current allocation (or unscheduled) + seat need |
-| PUT | `/organizer/events/:code/allocation` | `{venueCode, day, start:"HH:MM", end:"HH:MM", expectedVersion?, idempotencyKey?}` — one festival day, 09:00–18:00 PKT on :00/:30, positive duration; move allowed, never unscheduled; back-to-back allowed; venue/participant/judge overlap or seat shortage → 409 with `conflicts` identifying affected records (no other roster exposed); obsolete `expectedVersion` → 409 with current `allocation` |
-| PUT | `/organizer/events/:code/judges` | `{judgeIds:[3 distinct judge accounts]}` for a scheduled competition; fixed once attendance opens or the first evaluation is submitted |
+| PUT | `/organizer/events/:code/allocation` | `{venueCode, day, start:"HH:MM", end:"HH:MM", expectedVersion, idempotencyKey?}` — strict two-digit `HH:MM`; one festival day, 09:00–18:00 PKT on :00/:30, positive duration; move allowed, never unscheduled; back-to-back allowed; venue/participant/judge overlap or seat shortage → 409 with `conflicts` identifying affected records (no other roster exposed); moving an existing allocation requires `expectedVersion` equal to its current version (first allocation needs none / 0), obsolete or missing → 409 with current `allocation`; an identical-target retry returns the current allocation as a no-op |
+| PUT | `/organizer/events/:code/judges` | `{judgeIds:[3 distinct judge accounts]}` for a scheduled competition; may be assigned/changed after attendance opens; fixed only once the first evaluation is submitted |
 | GET | `/organizer/events/:code/attendance` | roster, settled flags, decisions, qualification |
 | POST | `/organizer/events/:code/attendance/open` | after registration closes, scheduled events only; fixes venue/session/roster |
-| PUT | `/organizer/events/:code/attendance` | `{decisions:[{entryId,userId,present}]}`; only fully settled entries may be present |
+| PUT | `/organizer/events/:code/attendance` | `{decisions:[{entryId,userId,present}]}`; only fully settled entries may be present; conflicting duplicate decisions for one member in a request → 400 |
 | POST | `/organizer/events/:code/attendance/finalize` | requires a decision for every confirmed member; final is immutable |
 | GET | `/organizer/events/:code/evaluation-progress` | submitted counts only (unpublished scores stay private), excluded teams with reasons |
 | POST | `/organizer/events/:code/publish-results` | owner only; every eligible team needs 3 submitted evaluations and ≥1 qualifier; creates immutable ranking version 1 and notifies eligible members; repeats are no-ops |
@@ -79,9 +81,9 @@ activity times use the stored festival clock. Errors return
 | Method | Path | Body / notes |
 |---|---|---|
 | GET | `/judge/competitions` | only assigned competitions, session, own progress |
-| GET | `/judge/competitions/:code` | eligible/excluded teams, own draft, submitted scores and preserved versions |
+| GET | `/judge/competitions/:code` | eligible teams only (no excluded rosters/reasons, no judge emails), own draft, submitted scores and preserved versions |
 | PUT | `/judge/competitions/:code/draft` | `{entryId, design?, execution?, impact?}` private partial draft; never replaces a submission |
-| POST | `/judge/competitions/:code/evaluations` | `{entryId, design, execution, impact}` whole scores 0–100, all three required, eligible teams after final attendance; revision before publication appends a preserved version with author + festival time |
+| POST | `/judge/competitions/:code/evaluations` | `{entryId, design, execution, impact}` whole scores 0–100, all three required, eligible teams after final attendance; revision before publication appends a preserved version with author + festival time; identical resubmission is a no-op (no new version) |
 
 ## Administrator
 
@@ -103,7 +105,7 @@ activity times use the stored festival clock. Errors return
 | POST | `/admin/entries/:id/refunds` | same, addressed by entry |
 | GET | `/admin/statements?entryId=` or `?reference=` | statement history by entry ID or payment reference |
 | GET | `/admin/reports?organizerId=&eventCode=` | joint organizer+event filter; entry counts by status, verified receipts, refunds paid/outstanding, net cash retained, per-event breakdown |
-| GET | `/admin/audit?eventCode=&action=` | audit trace (allocations, payments, cancellations, rulings, refunds, attendance, publication, appeals) with actor (`System` for automated), festival time, before/after |
+| GET | `/admin/audit?eventCode=&action=&limit=1000&offset=0` | audit trace (allocations, payments, cancellations, rulings, refunds, attendance, publication, appeals) with actor (`System` for automated), festival time, before/after; `limit` 1–5000 (default 1000) + `offset`, response carries `total`/`hasMore`; unpublished evaluation scores are redacted |
 | GET | `/admin/appeals?eventCode=&status=` | appeals with latest ranking version and superseded flag |
 | POST | `/admin/appeals/:id/rule` | `{decision:"accepted"\|"rejected", reason, certifiedScore?, currentVersionReviewed?}` once per appeal; acceptance needs a different certified whole score 0–100 and publishes one new ranking version; a superseded ranking requires `currentVersionReviewed` to equal the current version; repeats are no-ops |
 
@@ -124,3 +126,64 @@ activity times use the stored festival clock. Errors return
 - Simultaneous mutations are serialized by a MongoDB-backed lock; repeating a
   completed operation repeats no financial, allocation or notification
   effects; transaction/reference reuse for a different operation is rejected.
+
+## Response examples
+
+Sign-in (`POST /auth/sign-in`):
+
+```json
+{ "token": "<jwt>", "user": { "id": "...", "name": "Judge 1",
+  "email": "judge1@festival.local", "role": "judge" } }
+```
+
+Program (`GET /program?day=2026-12-27`):
+
+```json
+{ "days": ["2026-12-27", "2026-12-28", "2026-12-29"],
+  "events": [{ "code": "COMP102", "state": "Open", "remainingPlaces": 20,
+    "unscheduled": false,
+    "allocation": { "venueCode": "V1", "day": "2026-12-27",
+      "start": "09:00", "end": "11:00", "version": 1,
+      "judges": [{ "id": "...", "name": "Judge 1" }] } }],
+  "scheduled": [], "unscheduled": [] }
+```
+
+Allocation move (`PUT /organizer/events/COMP102/allocation` with
+`{venueCode, day, start, end, expectedVersion: 1}`) → `200`:
+
+```json
+{ "allocation": { "eventCode": "COMP102", "venueCode": "V2",
+    "day": "2026-12-27", "start": "13:00", "end": "15:00", "version": 2 },
+  "repeated": false }
+```
+
+An obsolete version instead returns `409`:
+`{ "message": "...obsolete version...", "obsolete": true,
+"currentVersion": 2, "allocation": { "...": "current allocation" } }`.
+
+Payment (`POST /participant/entries/<entryId>/payments`
+`{reference, amount}`) → `201`:
+
+```json
+{ "payment": { "id": "...", "reference": "REF-1", "amount": 849,
+    "status": "pending" },
+  "statement": { "invoice": { "charge": 849, "balance": 849,
+    "status": "outstanding" } } }
+```
+
+Results (`GET /results/COMP102?version=1`):
+
+```json
+{ "eventCode": "COMP102", "published": true, "latestVersion": 1,
+  "ranking": { "version": 1, "rows": [{ "rank": 1, "teamName": "Alpha",
+    "displayAverages": { "design": 80, "execution": 90, "impact": 100 },
+    "displayTotal": 92.5 }] } }
+```
+
+Audit (`GET /admin/audit?eventCode=COMP102&limit=2&offset=0`):
+
+```json
+{ "total": 42, "limit": 2, "offset": 0, "hasMore": true,
+  "audit": [{ "action": "allocation-moved", "actor": "Organizer One",
+    "at": "2026-12-17T04:00:00.000Z", "before": {}, "after": {} }] }
+```

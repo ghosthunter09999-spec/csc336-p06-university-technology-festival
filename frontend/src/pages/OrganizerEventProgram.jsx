@@ -187,7 +187,7 @@ export default function OrganizerEventProgram() {
       {festival && <p>Current Festival Time: {formatDateTime(festival.clock)}</p>}
       <p>
         Order of work: schedule the session first
-        {isCompetition ? ', assign the three judges next (judges must be assigned before attendance opens),' : ''}
+        {isCompetition ? ', assign the three judges next (assignments become fixed when the first evaluation is submitted),' : ''}
         {' '}then open attendance after registration closes.
       </p>
 
@@ -270,9 +270,9 @@ export default function OrganizerEventProgram() {
               ? allocation.judges.map((judge) => judge.name).join(', ')
               : 'none'}
           </p>
-          <p>Assign exactly three distinct judges to the scheduled competition before attendance
-            opens. Assignments become fixed once attendance opens or the first evaluation is
-            submitted.</p>
+          <p>Assign exactly three distinct judges to the scheduled competition. Judges may be
+            assigned or changed after attendance opens; assignments become fixed only when
+            the first evaluation is submitted.</p>
           {!allocation && <p className="error">Schedule the competition before assigning judges.</p>}
           <form className="form-card" onSubmit={submitJudges}>
             {[0, 1, 2].map((index) => (

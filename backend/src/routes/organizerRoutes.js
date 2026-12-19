@@ -78,16 +78,20 @@ router.get('/events', asyncRoute(async (req, res) => {
 }));
 
 router.post('/events', asyncRoute(async (req, res) => {
+  const result = await withRegistrationLock(async () => {
   const festival = await getFestival();
   const fields = validateEventFields(req.body || {}, festival);
   const existing = await Event.findOne({ code: fields.code });
   if (existing) throw new HttpError(409, `An event with code ${fields.code} already exists.`);
   const event = await Event.create({ ...fields, organizer: req.user._id, status: 'draft' });
   await event.populate('organizer', 'name');
-  res.status(201).json({ event: serializeEvent(event, festival.clock) });
+  return { event: serializeEvent(event, festival.clock) };
+  });
+  res.status(201).json(result);
 }));
 
 router.put('/events/:code', asyncRoute(async (req, res) => {
+  const result = await withRegistrationLock(async () => {
   const festival = await getFestival();
   if (!festival) throw new HttpError(400, 'The festival must be configured first.');
   const event = await ownEvent(req);
@@ -127,10 +131,13 @@ router.put('/events/:code', asyncRoute(async (req, res) => {
   }
   Object.assign(event, fields);
   await event.save();
-  res.json({ event: serializeEvent(event, festival.clock) });
+  return { event: serializeEvent(event, festival.clock) };
+  });
+  res.json(result);
 }));
 
 router.post('/events/:code/publish', asyncRoute(async (req, res) => {
+  const result = await withRegistrationLock(async () => {
   const festival = await getFestival();
   if (!festival) throw new HttpError(400, 'The festival must be configured first.');
   const event = await ownEvent(req);
@@ -152,10 +159,13 @@ router.post('/events/:code/publish', asyncRoute(async (req, res) => {
     festival.datesLocked = true; // First publication locks the festival dates.
     await festival.save();
   }
-  res.json({ event: serializeEvent(event, festival.clock) });
+  return { event: serializeEvent(event, festival.clock) };
+  });
+  res.json(result);
 }));
 
 router.post('/events/:code/unpublish', asyncRoute(async (req, res) => {
+  const result = await withRegistrationLock(async () => {
   const festival = await getFestival();
   if (!festival) throw new HttpError(400, 'The festival must be configured first.');
   const event = await ownEvent(req);
@@ -164,9 +174,17 @@ router.post('/events/:code/unpublish', asyncRoute(async (req, res) => {
   if (!(festival.clock < event.opening)) {
     throw new HttpError(409, 'Unpublication is permitted only before opening.');
   }
+  // An allocated event keeps its venue/session commitment: it cannot be
+  // unpublished while an allocation exists.
+  const allocation = await allocationForEvent(event._id);
+  if (allocation) {
+    throw new HttpError(409, `${event.code} is allocated to ${allocation.venueCode} on ${allocation.day}; an allocated event cannot be unpublished while its allocation exists.`);
+  }
   event.status = 'draft'; // Immediately releases its P06 place.
   await event.save();
-  res.json({ event: serializeEvent(event, festival.clock) });
+  return { event: serializeEvent(event, festival.clock) };
+  });
+  res.json(result);
 }));
 
 

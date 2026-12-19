@@ -81,7 +81,23 @@ export async function audit({ eventCode = '', action, actor = null, at, before =
   });
 }
 
+// Unpublished evaluation scores are private to their author: audit
+// before/after values for evaluation actions never expose score values
+// (also redacts rows written before this rule).
+function redactEvaluationScores(value) {
+  if (Array.isArray(value)) return value.map(redactEvaluationScores);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, val] of Object.entries(value)) {
+      out[key] = key === 'scores' ? 'redacted' : redactEvaluationScores(val);
+    }
+    return out;
+  }
+  return value;
+}
+
 export function serializeAudit(log) {
+  const redact = typeof log.action === 'string' && log.action.startsWith('evaluation');
   return {
     id: log._id.toString(),
     eventCode: log.eventCode,
@@ -89,8 +105,8 @@ export function serializeAudit(log) {
     actor: log.actorName,
     actorId: log.actor ? log.actor.toString() : null,
     at: log.at.toISOString(),
-    before: log.before ?? null,
-    after: log.after ?? null,
+    before: redact ? redactEvaluationScores(log.before ?? null) : (log.before ?? null),
+    after: redact ? redactEvaluationScores(log.after ?? null) : (log.after ?? null),
   };
 }
 
@@ -140,10 +156,19 @@ export function refundDue(invoice) {
 // simultaneous backfills create exactly one invoice.
 export async function ensureInvoice(entry, event = null, clock = null) {
   if (!entry.confirmedAt) return null;
-  const existing = await Invoice.findOne({ entry: entry._id });
-  if (existing) return existing;
   const ev = event || (await Event.findById(entry.event));
   if (!ev) return null;
+  // A backfilled invoice for a withdrawn entry or a cancelled event is
+  // void from the start: no balance is due and no payment may be taken.
+  const voidEntry = entry.status !== 'confirmed' || Boolean(ev.cancelled);
+  const existing = await Invoice.findOne({ entry: entry._id });
+  if (existing) {
+    if (voidEntry && existing.status !== 'void') {
+      existing.status = 'void';
+      await existing.save();
+    }
+    return existing;
+  }
   const charge = chargeFor(ev.fee, entry.confirmedAt, ev);
   const invoice = await Invoice.findOneAndUpdate(
     { entry: entry._id },
@@ -157,7 +182,7 @@ export async function ensureInvoice(entry, event = null, clock = null) {
         originalFee: ev.fee,
         discount: ev.fee - charge,
         charge,
-        status: charge === 0 ? 'settled' : 'outstanding',
+        status: voidEntry ? 'void' : (charge === 0 ? 'settled' : 'outstanding'),
         verifiedAmount: 0,
         refundEntitlement: 0,
         refundedAmount: 0,
@@ -355,13 +380,16 @@ export function minutesToTime(minutes) {
   return `${h}:${m}`;
 }
 
-// Accept "HH:MM" or whole minutes after midnight.
+// Accept strict "HH:MM" (two-digit hour and minute, minute 00-59) or
+// whole minutes after midnight as a number. "16:90" or "9:00" is invalid;
+// validateSession additionally requires :00/:30 within 09:00-18:00.
 export function parseSessionTime(value) {
   if (typeof value === 'number' && Number.isInteger(value)) return value;
   if (typeof value === 'string') {
-    const m = value.trim().match(/^(\d{1,2}):(\d{2})$/);
-    if (m) return Number(m[1]) * 60 + Number(m[2]);
-    if (/^\d+$/.test(value.trim())) return Number(value.trim());
+    const m = value.trim().match(/^([0-9]{2}):([0-9]{2})$/);
+    if (m && Number(m[1]) <= 23 && Number(m[2]) <= 59) {
+      return Number(m[1]) * 60 + Number(m[2]);
+    }
   }
   return null;
 }
@@ -413,11 +441,12 @@ export async function serializeAllocation(allocation, event = null) {
     endMinutes: allocation.endMinutes,
     version: allocation.version,
     seatNeed: event ? seatNeed(event) : null,
+    // Judge names only: emails never appear in allocation/program payloads.
     judges: allocation.judges.map((id) => {
       const judge = judgeById.get(id.toString());
       return judge
-        ? { id: judge._id.toString(), name: judge.name, email: judge.email }
-        : { id: id.toString(), name: '', email: '' };
+        ? { id: judge._id.toString(), name: judge.name }
+        : { id: id.toString(), name: '' };
     }),
     attendance: {
       status: allocation.attendanceStatus,
@@ -637,6 +666,31 @@ export function serializeQualification(q) {
 
 // --- Evaluations and rankings ------------------------------------------------
 
+// Integer-exact ranking arithmetic. Each criterion average is sum/3 with
+// an integer sum (a certified override score s counts as sum 3s), so the
+// weighted total is (20*designSum + 35*executionSum + 45*impactSum) / 300
+// exactly. Sorting compares integer numerators, never floats; display
+// values are two decimals, halves rounded up, computed in integers.
+export function rankingArithmetic(sums) {
+  const totalNumerator = 20 * sums.design + 35 * sums.execution + 45 * sums.impact;
+  const displayAverage = (sum) => Math.floor((200 * sum + 3) / 6) / 100;
+  return {
+    averages: {
+      design: sums.design / 3,
+      execution: sums.execution / 3,
+      impact: sums.impact / 3,
+    },
+    displayAverages: {
+      design: displayAverage(sums.design),
+      execution: displayAverage(sums.execution),
+      impact: displayAverage(sums.impact),
+    },
+    totalNumerator,
+    total: totalNumerator / 300,
+    displayTotal: Math.floor((2 * totalNumerator + 3) / 6) / 100,
+  };
+}
+
 export function currentScores(evaluation) {
   if (!evaluation || evaluation.versions.length === 0) return null;
   return evaluation.versions[evaluation.versions.length - 1].scores;
@@ -685,41 +739,41 @@ export async function computeRankingRows(event) {
     acceptedAppeals.map((a) => [`${a.entry.toString()}:${a.criterion}`, a.certifiedScore])
   );
   const rows = eligible.map((entry) => {
-    const averages = {};
+    const sums = {};
     for (const criterion of CRITERIA) {
       const override = overrides.get(`${entry._id.toString()}:${criterion}`);
       if (override !== undefined && override !== null) {
-        averages[criterion] = override;
+        sums[criterion] = override * 3;
       } else {
         let sum = 0;
         for (const judgeId of allocation.judges) {
           sum += currentScores(byKey.get(`${entry._id.toString()}:${judgeId.toString()}`))[criterion];
         }
-        averages[criterion] = sum / 3;
+        sums[criterion] = sum;
       }
     }
-    const total = CRITERIA.reduce((acc, c) => acc + WEIGHTS[c] * averages[c], 0);
+    const arithmetic = rankingArithmetic(sums);
     return {
       entry: entry._id,
       entrySequence: entry.sequence,
       teamName: entry.teamName || '',
       captain: entry.captain,
       captainName: entry.captainName,
-      averages,
-      displayAverages: {
-        design: display2(averages.design),
-        execution: display2(averages.execution),
-        impact: display2(averages.impact),
-      },
-      total,
-      displayTotal: display2(total),
+      averages: arithmetic.averages,
+      displayAverages: arithmetic.displayAverages,
+      total: arithmetic.total,
+      displayTotal: arithmetic.displayTotal,
       rank: 0,
+      _totalNumerator: arithmetic.totalNumerator,
+      _impactSum: sums.impact,
       _entry: entry,
     };
   });
+  // Descending unrounded total (integer numerator), then higher Impact
+  // average (integer sum), then earlier original entry submission order.
   rows.sort((a, b) =>
-    b.total - a.total
-    || b.averages.impact - a.averages.impact
+    b._totalNumerator - a._totalNumerator
+    || b._impactSum - a._impactSum
     || a.entrySequence - b.entrySequence);
   rows.forEach((row, index) => { row.rank = index + 1; });
   return { rows, qualification, allocation };
@@ -772,7 +826,7 @@ export async function createRankingVersion(event, { actor, clock, source = 'publ
     event: event._id,
     eventCode: event.code,
     version,
-    rows: rows.map(({ _entry, ...row }) => row),
+    rows: rows.map(({ _entry, _totalNumerator, _impactSum, ...row }) => row),
     publishedAt: clock,
     publishedBy: actor ? actor._id : null,
     publishedByName: actor ? actor.name : 'System',
