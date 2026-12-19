@@ -107,8 +107,37 @@ const counterSchema = new mongoose.Schema({
   value: { type: Number, default: 0 },
 });
 
+// Distributed lock: one document serializes registration mutations across
+// every server instance (PDF: rules apply equally to simultaneous
+// requests). holder is a unique token per acquisition; expiresAt lets a
+// dead holder's lock be taken over instead of deadlocking the festival.
+const lockSchema = new mongoose.Schema({
+  key: { type: String, required: true, unique: true },
+  holder: { type: String, default: null },
+  expiresAt: { type: Date, default: () => new Date(0) },
+});
+
+// Belt-and-braces uniqueness, enforced by MongoDB itself even if two
+// instances ever raced past the lock: one outstanding invitation per
+// team+recipient, and one active entry per event+team.
+invitationSchema.index(
+  { team: 1, recipient: 1 },
+  { unique: true, partialFilterExpression: { status: 'outstanding' } }
+);
+entrySchema.index(
+  { event: 1, team: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: { $in: ['confirmed', 'waiting'] },
+      team: { $type: 'objectId' },
+    },
+  }
+);
+
 export const Team = mongoose.model('Team', teamSchema);
 export const Invitation = mongoose.model('Invitation', invitationSchema);
 export const Entry = mongoose.model('Entry', entrySchema);
 export const Notice = mongoose.model('Notice', noticeSchema);
 export const Counter = mongoose.model('Counter', counterSchema);
+export const Lock = mongoose.model('Lock', lockSchema);

@@ -3,7 +3,7 @@ import { pathToFileURL } from 'url';
 import Event from './models/Event.js';
 import Festival from './models/Festival.js';
 import User from './models/User.js';
-import { Team, Invitation, Entry, Notice, Counter } from './models/Registration.js';
+import { Team, Invitation, Entry, Notice, Counter, Lock } from './models/Registration.js';
 import { createUserAccount, normalizeEmail } from './utils/helpers.js';
 import { parseDateTime, addDaysToDateString, pktDateString } from './utils/time.js';
 
@@ -65,6 +65,7 @@ export async function seedDatabase({ reset = false } = {}) {
     await Notice.deleteMany({});
     await Team.deleteMany({});
     await Counter.deleteMany({});
+    await Lock.deleteMany({});
     await Event.deleteMany({});
     await Festival.deleteMany({});
     await User.deleteMany({});

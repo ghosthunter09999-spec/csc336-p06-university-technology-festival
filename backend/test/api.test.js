@@ -8,6 +8,10 @@ import { seedDatabase } from '../src/seed.js';
 import Event from '../src/models/Event.js';
 import Festival from '../src/models/Festival.js';
 import User from '../src/models/User.js';
+import { Lock } from '../src/models/Registration.js';
+import {
+  acquireRegistrationLock, releaseRegistrationLock, withRegistrationLock,
+} from '../src/utils/registration.js';
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-jwt-secret';
 process.env.SEED_ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD || 'test-admin-password';
@@ -423,6 +427,48 @@ test('task2 workshop: confirm, waiting priority C>B>A, promotion, duplicate, sim
   // Simultaneous requests for one place: one confirmed, one waiting.
   const [r1, r2] = await Promise.all([enterWorkshop('racer1', 'SIMW'), enterWorkshop('racer2', 'SIMW')]);
   assert.deepEqual([r1.data.entry.status, r2.data.entry.status].sort(), ['confirmed', 'waiting']);
+});
+
+test('task2 distributed lock: another instance holding the lock serializes entry requests', async () => {
+  // SIMW is open with its one place already confirmed (previous test).
+  await registerParticipant('locka', 'B');
+  await registerParticipant('lockb', 'B');
+
+  // Simulate a second server instance mid-mutation: it holds the MongoDB
+  // lock directly, bypassing this process's in-process chain entirely.
+  const otherInstanceToken = await acquireRegistrationLock();
+  let settled = false;
+  const pending = enterWorkshop('locka', 'SIMW').then((r) => { settled = true; return r; });
+  await new Promise((resolve) => { setTimeout(resolve, 500); });
+  assert.equal(settled, false, 'entry request must wait for the other instance');
+  assert.equal((await myEntries('locka')).entries.length, 0, 'no record changed while waiting');
+  await releaseRegistrationLock(otherInstanceToken);
+  const completed = await pending;
+  assert.equal(completed.status, 201);
+  assert.equal(completed.data.entry.status, 'waiting'); // decided after the lock freed
+
+  // A contender that cannot get the lock in time fails cleanly with 503
+  // and runs nothing.
+  const heldToken = await acquireRegistrationLock();
+  let ran = false;
+  await assert.rejects(
+    withRegistrationLock(async () => { ran = true; }, { timeoutMs: 300 }),
+    (err) => err.status === 503
+  );
+  assert.equal(ran, false);
+  // Releasing with the wrong token must not free someone else's lock.
+  await releaseRegistrationLock('not-the-holder');
+  await assert.rejects(
+    withRegistrationLock(async () => { ran = true; }, { timeoutMs: 300 }),
+    (err) => err.status === 503
+  );
+  await releaseRegistrationLock(heldToken);
+
+  // An expired lock (holder died mid-mutation) is taken over, not a deadlock.
+  await Lock.updateOne({ key: 'registration' }, { $set: { holder: 'dead-instance', expiresAt: new Date(Date.now() - 1000) } });
+  const takeover = await enterWorkshop('lockb', 'SIMW');
+  assert.equal(takeover.status, 201);
+  assert.equal(takeover.data.entry.status, 'waiting'); // the one place is taken
 });
 
 test('task2 allowance: limit declines with a place available, waiting allowed when full, blocked claim skipped but keeps position', async () => {

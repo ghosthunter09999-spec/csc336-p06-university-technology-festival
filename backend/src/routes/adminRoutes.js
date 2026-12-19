@@ -78,21 +78,27 @@ router.put('/festival', asyncRoute(async (req, res) => {
 }));
 
 router.post('/advance-clock', asyncRoute(async (req, res) => {
-  const festival = await getFestival();
-  if (!festival) throw new HttpError(400, 'The festival must be configured first.');
   const parsed = parseDateTime(req.body?.clock);
   if (!parsed) {
     throw new HttpError(400, 'Clock must be a valid date and time with one-minute precision.');
   }
-  if (!(parsed > festival.clock)) {
-    throw new HttpError(409, 'The stored clock advances only when a later date and time is selected.');
-  }
-  const oldClock = festival.clock;
-  festival.clock = parsed;
-  await festival.save();
-  // Every closing time crossed takes effect: outstanding invitations and
-  // waiting entries expire, waiting teams unlock, confirmations stand.
-  await withRegistrationLock(() => applyClosings(oldClock, parsed));
+  // Read-check-save-apply all inside the registration lock, so a clock
+  // advance can never interleave with an entry/team mutation on another
+  // instance, and crossed closings are never skipped.
+  const festival = await withRegistrationLock(async () => {
+    const current = await getFestival();
+    if (!current) throw new HttpError(400, 'The festival must be configured first.');
+    if (!(parsed > current.clock)) {
+      throw new HttpError(409, 'The stored clock advances only when a later date and time is selected.');
+    }
+    const oldClock = current.clock;
+    current.clock = parsed;
+    await current.save();
+    // Every closing time crossed takes effect: outstanding invitations and
+    // waiting entries expire, waiting teams unlock, confirmations stand.
+    await applyClosings(oldClock, parsed);
+    return current;
+  });
   res.json({ festival: serializeFestival(festival) });
 }));
 

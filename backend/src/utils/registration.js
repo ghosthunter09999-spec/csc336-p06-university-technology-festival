@@ -1,24 +1,94 @@
 import Event from '../models/Event.js';
 import User from '../models/User.js';
-import { Team, Invitation, Entry, Notice, Counter } from '../models/Registration.js';
+import { randomUUID } from 'node:crypto';
+import { Team, Invitation, Entry, Notice, Counter, Lock } from '../models/Registration.js';
 import { HttpError, eventState, compareCode } from './festivalLogic.js';
 import { getFestival } from './helpers.js';
 
 // Task 2 (P06) registration engine.
 //
-// Every mutation runs through a single in-process mutex so simultaneous
-// requests are decided one at a time under exactly the same rules; a
-// duplicate submission can therefore never create a second active entry.
-// All recorded times are the stored festival clock.
+// Every mutation runs through one lock so simultaneous requests are
+// decided one at a time under exactly the same rules (PDF: "These rules
+// apply equally to simultaneous requests"); a duplicate submission can
+// therefore never create a second active entry. The lock is a MongoDB
+// document acquired atomically, so it serializes across every server
+// instance, not just within one process; the in-process chain in front
+// of it only reduces contention. All recorded times are the stored
+// festival clock.
 
 export const ALLOWANCE_LIMIT = 5;
 export const TEAM_MIN = 3;
 export const TEAM_MAX = 5;
 const DIVISION_RANK = { C: 0, B: 1, A: 2 };
 
+const LOCK_KEY = 'registration';
+const LOCK_TTL_MS = 30000; // safely above any single mutation
+const LOCK_HEARTBEAT_MS = 10000;
+const LOCK_ACQUIRE_TIMEOUT_MS = 20000;
+
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+// Atomically take the distributed lock. Returns the holder token.
+// Contenders retry with jittered backoff; an expired lock (holder died
+// mid-mutation) is taken over. Throws 503 after the timeout, before any
+// record has been touched.
+export async function acquireRegistrationLock({ timeoutMs = LOCK_ACQUIRE_TIMEOUT_MS } = {}) {
+  const token = randomUUID();
+  const deadline = Date.now() + timeoutMs;
+  let attempt = 0;
+  for (;;) {
+    const now = new Date();
+    const taken = await Lock.findOneAndUpdate(
+      { key: LOCK_KEY, $or: [{ holder: null }, { expiresAt: { $lte: now } }] },
+      { $set: { holder: token, expiresAt: new Date(now.getTime() + LOCK_TTL_MS) } },
+      { new: true }
+    );
+    if (taken) return token;
+    try {
+      await Lock.create({
+        key: LOCK_KEY, holder: token, expiresAt: new Date(Date.now() + LOCK_TTL_MS),
+      });
+      return token;
+    } catch (err) {
+      if (err.code !== 11000) throw err; // lock document exists and is held
+    }
+    if (Date.now() >= deadline) {
+      throw new HttpError(503, 'The festival is busy processing another registration change. Please try again in a moment.');
+    }
+    attempt += 1;
+    await sleep(Math.min(25 * attempt, 150) + Math.random() * 50);
+  }
+}
+
+// Release only our own lock; a token that already expired and was taken
+// over must not release the new holder's lock.
+export async function releaseRegistrationLock(token) {
+  await Lock.updateOne(
+    { key: LOCK_KEY, holder: token },
+    { $set: { holder: null, expiresAt: new Date(0) } }
+  );
+}
+
 let lockChain = Promise.resolve();
-export function withRegistrationLock(fn) {
-  const run = lockChain.then(fn, fn);
+export function withRegistrationLock(fn, options = {}) {
+  const run = lockChain.then(async () => {
+    const token = await acquireRegistrationLock(options);
+    // Heartbeat: a mutation running past the TTL keeps its lock instead
+    // of letting another instance take over mid-change.
+    const heartbeat = setInterval(() => {
+      Lock.updateOne(
+        { key: LOCK_KEY, holder: token },
+        { $set: { expiresAt: new Date(Date.now() + LOCK_TTL_MS) } }
+      ).catch(() => {});
+    }, LOCK_HEARTBEAT_MS);
+    heartbeat.unref?.();
+    try {
+      return await fn();
+    } finally {
+      clearInterval(heartbeat);
+      await releaseRegistrationLock(token).catch(() => {});
+    }
+  });
   lockChain = run.then(() => undefined, () => undefined);
   return run;
 }
