@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './services/AuthContext.jsx';
 import Home from './pages/Home.jsx';
 import Events from './pages/Events.jsx';
@@ -41,16 +41,19 @@ function Protected({ roles, children }) {
 function Navigation() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const close = () => setOpen(false);
 
+  // Refetch on every route change so Mark as Read (and new notices)
+  // are reflected in the nav count immediately.
   useEffect(() => {
     if (user?.role !== 'participant') { setUnread(0); return; }
     api('/participant/notices')
       .then((data) => setUnread(data.unreadCount))
       .catch(() => setUnread(0));
-  }, [user]);
+  }, [user, location.pathname]);
 
   function handleSignOut() {
     signOut();
@@ -72,7 +75,7 @@ function Navigation() {
         {user?.role === 'participant' && <NavLink to="/participant-dashboard" onClick={close}>Participant Dashboard</NavLink>}
         {user?.role === 'participant' && <NavLink to="/my-entries" onClick={close}>My Entries</NavLink>}
         {user?.role === 'participant' && <NavLink to="/my-teams" onClick={close}>My Teams</NavLink>}
-        {user?.role === 'participant' && <NavLink to="/notices" onClick={close}>Notices{unread > 0 ? ` (${unread})` : ''}</NavLink>}
+        {user?.role === 'participant' && <NavLink to="/notices" onClick={close}>Notices ({unread})</NavLink>}
         {(user?.role === 'participant' || user?.role === 'judge') && <NavLink to="/my-profile" onClick={close}>My Profile</NavLink>}
         {user?.role === 'organizer' && <NavLink to="/organizer-dashboard" onClick={close}>Organizer Dashboard</NavLink>}
         {user?.role === 'organizer' && <NavLink to="/manage-events" onClick={close}>Manage Events</NavLink>}

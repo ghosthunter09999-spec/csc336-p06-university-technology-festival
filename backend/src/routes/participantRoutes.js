@@ -106,6 +106,9 @@ router.post('/teams', asyncRoute(async (req, res) => {
     const eventCode = typeof req.body?.eventCode === 'string' ? req.body.eventCode.trim() : '';
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     if (!name) throw new HttpError(400, 'Team name must not be blank.');
+    if (!['A', 'B', 'C'].includes(req.user.academicDivision)) {
+      throw new HttpError(409, 'Your account has no academic division (A, B or C), so you cannot form a team. Please contact the administrator.');
+    }
     const event = await Event.findOne({ code: eventCode });
     if (!event || event.status !== 'published') {
       throw new HttpError(404, `No published event with code ${eventCode} was found.`);
@@ -194,6 +197,7 @@ router.post('/teams/:id/invitations', asyncRoute(async (req, res) => {
       eventCode: team.eventCode,
       sender: req.user._id,
       senderName: req.user.name,
+      senderEmail: req.user.email,
       recipient: recipient._id,
       recipientName: recipient.name,
       recipientEmail: recipient.email,
@@ -223,10 +227,12 @@ router.post('/invitations/:id/revoke', asyncRoute(async (req, res) => {
     if (!team.captain.equals(req.user._id)) {
       throw new HttpError(403, 'Only the captain may revoke an invitation.');
     }
-    if (found.status === 'revoked') return found; // Repeated: no effect.
+    if (found.status === 'revoked') return found; // Repeated: no effect, no notice.
     if (found.status !== 'outstanding') {
       throw new HttpError(409, `This invitation is already ${found.status}.`);
     }
+    requireUnlocked(team);
+    await requireOpenTeamEvent(festival, team);
     found.status = 'revoked';
     found.resolvedAt = festival.clock;
     await found.save();
@@ -270,7 +276,7 @@ router.post('/invitations/:id/accept', asyncRoute(async (req, res) => {
     invitation.resolvedAt = festival.clock;
     await invitation.save();
     await expireOtherInvitations(req.user._id, found.event, found._id, festival.clock);
-    await notify([found.captain], {
+    await notify([invitation.sender], {
       eventCode: found.eventCode,
       action: 'invitation-accepted',
       message: `${req.user.name} has accepted the invitation to team ${found.name} for ${found.eventCode}.`,
@@ -291,15 +297,17 @@ router.post('/invitations/:id/decline', asyncRoute(async (req, res) => {
     if (!found.recipient.equals(req.user._id)) {
       throw new HttpError(403, 'Only the recipient may decline this invitation.');
     }
-    if (found.status === 'declined') return found; // Repeated: no effect.
+    if (found.status === 'declined') return found; // Repeated: no effect, no notice.
     if (found.status !== 'outstanding') {
       throw new HttpError(409, `This invitation is already ${found.status}.`);
     }
+    const team = await loadTeam(found.team);
+    requireUnlocked(team);
+    await requireOpenTeamEvent(festival, team);
     found.status = 'declined';
     found.resolvedAt = festival.clock;
     await found.save();
-    const team = await loadTeam(found.team);
-    await notify([team.captain], {
+    await notify([found.sender], {
       eventCode: found.eventCode,
       action: 'invitation-declined',
       message: `${req.user.name} has declined the invitation to team ${found.teamName} for ${found.eventCode}.`,
@@ -314,14 +322,19 @@ router.post('/invitations/:id/decline', asyncRoute(async (req, res) => {
 // Invitation records, received and sent distinguished.
 router.get('/invitations', asyncRoute(async (req, res) => {
   const festival = await requireFestival();
+  const myTeams = await Team.find({ members: req.user._id }).select('_id');
   const [received, sent] = await Promise.all([
     Invitation.find({ recipient: req.user._id }).sort({ sequence: -1 }),
-    Invitation.find({ sender: req.user._id }).sort({ sequence: -1 }),
+    // Sent by the viewer or by any team the viewer belongs to, so a new
+    // captain still sees invitations sent before the transfer.
+    Invitation.find({
+      $or: [{ sender: req.user._id }, { team: { $in: myTeams.map((team) => team._id) } }],
+    }).sort({ sequence: -1 }),
   ]);
   res.json({
     festival: serializeFestival(festival),
-    received: received.map((inv) => serializeInvitation(inv, req.user._id)),
-    sent: sent.map((inv) => serializeInvitation(inv, req.user._id)),
+    received: received.map((inv) => serializeInvitation(inv, req.user._id, 'received')),
+    sent: sent.map((inv) => serializeInvitation(inv, req.user._id, 'sent')),
   });
 }));
 
@@ -363,13 +376,7 @@ router.post('/teams/:id/transfer', asyncRoute(async (req, res) => {
     }
     found.captain = target;
     await found.save();
-    await notify([target], {
-      eventCode: found.eventCode,
-      action: 'captaincy-transferred',
-      message: `You are now the captain of team ${found.name} for ${found.eventCode}.`,
-      teamName: found.name,
-      date: festival.clock,
-    });
+    // No notice: the PDF provides none for a captaincy transfer.
     return found;
   });
   res.json({ team: await serializeTeam(team, req.user._id) });

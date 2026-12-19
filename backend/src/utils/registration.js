@@ -67,6 +67,8 @@ export async function blockingMembers(roster) {
         name: member.name,
         email: member.email,
         confirmed,
+        limit: ALLOWANCE_LIMIT,
+        remaining: Math.max(0, ALLOWANCE_LIMIT - confirmed),
       });
     }
   }
@@ -80,7 +82,7 @@ export function comparePriority(a, b) {
   );
 }
 
-export async function notify(recipientIds, { eventCode = '', action, message, teamName = '', entry = null, date }) {
+export async function notify(recipientIds, { eventCode = '', action, message, teamName = '', reason = '', entry = null, date }) {
   const unique = [...new Map(recipientIds.map((id) => [id.toString(), id])).values()];
   for (const recipient of unique) {
     await Notice.create({
@@ -89,6 +91,7 @@ export async function notify(recipientIds, { eventCode = '', action, message, te
       action,
       message,
       teamName,
+      reason: reason || '',
       entry: entry ? entry._id : null,
       date,
       read: false,
@@ -124,15 +127,16 @@ export function serializeEntry(entry, extra = {}) {
   };
 }
 
-export function serializeInvitation(invitation, viewerId) {
+export function serializeInvitation(invitation, viewerId, directionOverride = null) {
   return {
     id: invitation._id.toString(),
-    direction: viewerId && invitation.recipient.equals(viewerId) ? 'received' : 'sent',
+    direction: directionOverride
+      || (viewerId && invitation.recipient.equals(viewerId) ? 'received' : 'sent'),
     eventCode: invitation.eventCode,
     competitionCode: invitation.eventCode,
     teamId: invitation.team.toString(),
     teamName: invitation.teamName,
-    sender: { id: invitation.sender.toString(), name: invitation.senderName },
+    sender: { id: invitation.sender.toString(), name: invitation.senderName, email: invitation.senderEmail || '' },
     recipient: {
       id: invitation.recipient.toString(),
       name: invitation.recipientName,
@@ -147,13 +151,15 @@ export function serializeInvitation(invitation, viewerId) {
 }
 
 export async function serializeTeam(team, viewerId = null) {
-  const [captain, members, outstanding, activeEntry, latestEntry] = await Promise.all([
+  const [captain, members, outstanding, activeEntry, latestEntry, event] = await Promise.all([
     User.findById(team.captain),
     User.find({ _id: { $in: team.members } }),
     Invitation.find({ team: team._id, status: 'outstanding' }).sort({ sequence: 1 }),
     Entry.findOne({ team: team._id, status: { $in: ['confirmed', 'waiting'] } }),
     Entry.findOne({ team: team._id }).sort({ sequence: -1 }),
+    Event.findById(team.event),
   ]);
+  const festival = await getFestival().catch(() => null);
   const memberById = new Map(members.map((member) => [member._id.toString(), member]));
   const roster = team.members
     .map((id) => memberById.get(id.toString()))
@@ -177,6 +183,9 @@ export async function serializeTeam(team, viewerId = null) {
     members: roster,
     outstandingInvitations: outstanding.map((inv) => serializeInvitation(inv, viewerId)),
     locked: team.locked,
+    eventState: event && festival ? eventState(event, festival.clock) : null,
+    registrationOpen: event && festival ? isOpen(event, festival.clock) : false,
+    closing: event ? event.closing.toISOString() : null,
     isCaptain: viewerId ? team.captain.equals(viewerId) : false,
     registrationStatus: activeEntry
       ? activeEntry.status
@@ -194,6 +203,7 @@ export function serializeNotice(notice) {
     action: notice.action,
     message: notice.message,
     teamName: notice.teamName || '',
+    reason: notice.reason || '',
     entryId: notice.entry ? notice.entry.toString() : null,
     date: notice.date.toISOString(),
     read: notice.read,
@@ -244,21 +254,14 @@ export async function enrichEvents(events, clock, viewer, serializeEvent) {
   return enriched;
 }
 
-async function expireInvitations(invitations, date, { notifyRecipients = true } = {}) {
+async function expireInvitations(invitations, date) {
+  // Expiry is recorded on the invitation itself; the PDF provides no
+  // notice for invitation expiry, so none is generated.
   for (const invitation of invitations) {
     if (invitation.status !== 'outstanding') continue;
     invitation.status = 'expired';
     invitation.resolvedAt = date;
     await invitation.save();
-    if (notifyRecipients) {
-      await notify([invitation.recipient], {
-        eventCode: invitation.eventCode,
-        action: 'invitation-expired',
-        message: `Your invitation to team ${invitation.teamName} for ${invitation.eventCode} has expired.`,
-        teamName: invitation.teamName,
-        date,
-      });
-    }
   }
 }
 
@@ -329,8 +332,9 @@ export async function submitEntry({ festival, event, team = null, captain, roste
   if (!isOpen(event, clock)) {
     throw new HttpError(409, `Registration for ${event.code} is not open.`);
   }
-  // Eligible waiting entries precede new applicants.
-  await settle(festival);
+  if (!['A', 'B', 'C'].includes(captain.academicDivision)) {
+    throw new HttpError(409, 'Your account has no academic division (A, B or C), so you cannot enter an event. Please contact the administrator.');
+  }
 
   const roster = rosterUsers.map((user) => ({
     user: user._id,
@@ -340,6 +344,8 @@ export async function submitEntry({ festival, event, team = null, captain, roste
   }));
   const memberIds = rosterUsers.map((user) => user._id);
 
+  // Pre-validate BEFORE settling: a rejected submission must leave all
+  // records unchanged, promote nobody and generate no notices.
   // Duplicate submission: the same team (or workshop entrant) already
   // holds an active entry — return it, create nothing, send no notice.
   const duplicate = await Entry.findOne({
@@ -358,26 +364,40 @@ export async function submitEntry({ festival, event, team = null, captain, roste
     throw new HttpError(409, 'A member of this entry already has an active entry for this event.');
   }
 
-  const occupancy = await Entry.countDocuments({ event: event._id, status: 'confirmed' });
-  const vacancies = event.capacity - occupancy;
-  const blockers = await blockingMembers(roster);
+  const declineIfBlocked = async () => {
+    const occupancy = await Entry.countDocuments({ event: event._id, status: 'confirmed' });
+    const vacancies = event.capacity - occupancy;
+    if (vacancies <= 0) return vacancies;
+    const blockers = await blockingMembers(roster);
+    if (blockers.length > 0) {
+      // A place is available but someone on the entry has reached the
+      // limit: declined with a reason; no entry and no notice.
+      throw new HttpError(
+        409,
+        `Entry declined: ${blockers.map((b) => b.name).join(', ')} has reached the limit of ${ALLOWANCE_LIMIT} confirmed entries.`
+      );
+    }
+    return vacancies;
+  };
 
-  if (vacancies > 0 && blockers.length > 0) {
-    // A place is available but someone on the entry has reached the
-    // limit: the request is declined and no entry is created.
-    await notify(memberIds, {
-      eventCode: event.code,
-      action: 'declined',
-      message: `Your entry for ${event.code} was declined because ${blockers.map((b) => b.name).join(', ')} has reached the limit of ${ALLOWANCE_LIMIT} confirmed entries.`,
-      teamName: team ? team.name : '',
-      date: clock,
-    });
-    throw new HttpError(
-      409,
-      `Entry declined: ${blockers.map((b) => b.name).join(', ')} has reached the limit of ${ALLOWANCE_LIMIT} confirmed entries.`
-    );
+  // If a place would still remain after every eligible waiting claim is
+  // settled, a blocked entry is declined up front, before settlement.
+  {
+    const occupancy = await Entry.countDocuments({ event: event._id, status: 'confirmed' });
+    const vacancies = event.capacity - occupancy;
+    if (vacancies > 0) {
+      const waiting = await Entry.find({ event: event._id, status: 'waiting' });
+      let eligibleWaiting = 0;
+      for (const entry of waiting) {
+        if ((await blockingMembers(entry.roster)).length === 0) eligibleWaiting += 1;
+      }
+      if (eligibleWaiting < vacancies) await declineIfBlocked();
+    }
   }
 
+  // Eligible waiting entries precede new applicants.
+  await settle(festival);
+  const vacancies = await declineIfBlocked();
   const status = vacancies > 0 ? 'confirmed' : 'waiting';
   const entry = await Entry.create({
     event: event._id,
@@ -446,6 +466,7 @@ export async function withdrawEntry({ festival, entry, actor, reason = '' }) {
     action: 'withdrawn',
     message: `The entry for ${entry.eventCode}${entry.teamName ? ` (team ${entry.teamName})` : ''} has been withdrawn.${reason ? ` Reason: ${reason}` : ''}`,
     teamName: entry.teamName,
+    reason: reason || '',
     entry,
     date: festival.clock,
   });

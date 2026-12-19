@@ -157,7 +157,7 @@ export default function ManageEvents() {
       <div className="table-wrap">
         <table>
           <thead>
-            <tr><th>Code</th><th>Title</th><th>Format</th><th>Entry Fee</th><th>Opening</th><th>Closing</th><th>State</th><th>Actions</th></tr>
+            <tr><th>Code</th><th>Title</th><th>Format</th><th>Entry Fee</th><th>Opening</th><th>Closing</th><th>State</th><th>Occupancy</th><th>Vacancies</th><th>Queue Size</th><th>Actions</th></tr>
           </thead>
           <tbody>
             {events.map((event) => (
@@ -168,11 +168,16 @@ export default function ManageEvents() {
                 <td>PKR {event.fee}</td>
                 <td>{formatDateTime(event.opening)}</td>
                 <td>{formatDateTime(event.closing)}</td>
-                <td><span className={`badge badge-${event.state.toLowerCase()}`}>{event.state}</span></td>
+                <td><span className={`badge badge-${event.state.toLowerCase()}`}>State: {event.state}</span></td>
+                <td>{event.registration ? event.registration.occupancy : '—'}</td>
+                <td>{event.registration ? event.registration.vacancies : '—'}</td>
+                <td>{event.registration ? event.registration.queueSize : '—'}</td>
                 <td>
                   <div className="actions" style={{ marginTop: 0 }}>
                     <button type="button" className="secondary" onClick={() => startEdit(event)}>Edit</button>
-                    <Link className="button secondary" to={`/manage-events/${event.code}/claims`}>Claims</Link>
+                    {event.status === 'published'
+                      ? <Link className="button secondary" to={`/manage-events/${event.code}/claims`}>Claims</Link>
+                      : <span>Claims available after publishing</span>}
                     {event.status === 'draft'
                       ? <button type="button" onClick={() => handlePublishToggle(event)}>Publish</button>
                       : <button type="button" onClick={() => handlePublishToggle(event)}>Unpublish</button>}

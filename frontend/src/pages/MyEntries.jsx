@@ -46,7 +46,7 @@ export default function MyEntries() {
           <article className="card" key={entry.id}>
             <div className="card-head">
               <span className="code">{entry.eventCode}</span>
-              <span className="badge">{entry.status}</span>
+              <span className="badge">Status: {entry.status}</span>
             </div>
             <p>Entry ID: {entry.id}</p>
             <p>Format: {entry.format}{entry.teamName ? ` · Team: ${entry.teamName}` : ''}</p>

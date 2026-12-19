@@ -27,6 +27,7 @@ const invitationSchema = new mongoose.Schema(
     eventCode: { type: String, required: true, index: true },
     sender: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     senderName: { type: String, required: true },
+    senderEmail: { type: String, default: '' },
     recipient: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     recipientName: { type: String, required: true },
     recipientEmail: { type: String, required: true },
@@ -92,6 +93,7 @@ const noticeSchema = new mongoose.Schema(
     action: { type: String, required: true },
     message: { type: String, required: true },
     teamName: { type: String, default: '' },
+    reason: { type: String, default: '' },
     entry: { type: mongoose.Schema.Types.ObjectId, ref: 'Entry', default: null },
     date: { type: Date, required: true }, // festival clock
     read: { type: Boolean, default: false },

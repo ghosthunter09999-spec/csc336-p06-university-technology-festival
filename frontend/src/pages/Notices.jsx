@@ -30,10 +30,11 @@ export default function Notices() {
           <article className="card" key={notice.id}>
             <div className="card-head">
               <span className="code">{notice.eventCode || 'Festival'}</span>
-              <span className="badge">{notice.read ? 'read' : 'unread'}</span>
+              <span className="badge">Status: {notice.read ? 'read' : 'unread'}</span>
             </div>
             <p>{notice.message}</p>
-            <p>{formatDateTime(notice.date)}</p>
+            {notice.reason && <p>Reason: {notice.reason}</p>}
+            <p>Date: {formatDateTime(notice.date)}</p>
             {!notice.read && (
               <div className="actions">
                 <button type="button" onClick={() => markRead(notice)}>Mark as Read</button>

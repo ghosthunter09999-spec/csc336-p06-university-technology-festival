@@ -444,11 +444,14 @@ test('task2 allowance: limit declines with a place available, waiting allowed wh
   }
   assert.equal((await myEntries('limited')).allowance.remaining, 0);
   // Sixth place is available but the limit declines the request.
+  const noticesBeforeDecline = (await myNotices('limited')).notices.length;
   const declined = await enterWorkshop('limited', 'ALLOW6');
   assert.equal(declined.status, 409);
   assert.match(declined.data.message, /limit of 5/);
   assert.equal((await myEntries('limited')).entries.filter((e) => e.eventCode === 'ALLOW6').length, 0);
-  assert.ok((await myNotices('limited')).notices.some((n) => n.action === 'declined'));
+  // Rejected action: no notice, no record.
+  assert.equal((await myNotices('limited')).notices.length, noticesBeforeDecline);
+  assert.ok(!(await myNotices('limited')).notices.some((n) => n.action === 'declined'));
 
   // Full event: the limited participant may still join the waiting list.
   const full = await enterWorkshop('filler2', 'FULLW');
@@ -671,6 +674,121 @@ test('task2 joining expires other invitations; team entry declined at member lim
   assert.match(declined.data.message, /limit of 5/);
   const teams = await req('GET', '/api/participant/teams', { token: reg.limited.token });
   assert.equal(teams.data.teams.find((team) => team.id === limitedTeam.data.team.id).locked, false);
+});
+
+
+test('task2 settlement across events follows ascending event code; fresh entry gets new ID', async () => {
+  for (const code of ['SETA', 'SETB']) {
+    await createAndPublish(tokens.org1, eventBody(code, {
+      capacity: 1, opening: '2027-02-13T09:00', closing: '2027-02-15T09:00',
+    }));
+  }
+  for (let i = 1; i <= 5; i += 1) {
+    await createAndPublish(tokens.org1, eventBody(`SETP${i}`, {
+      capacity: 10, opening: '2027-02-13T09:00', closing: '2027-02-15T09:00',
+    }));
+  }
+  await createAndPublish(tokens.org1, eventBody('FREW', {
+    capacity: 10, opening: '2027-02-13T09:00', closing: '2027-02-15T09:00',
+  }));
+  for (const key of ['settleP', 'fillA', 'fillB', 'freshP']) await registerParticipant(key, 'B');
+  await advanceClock('2027-02-13T09:00');
+
+  const ownEntries = [];
+  for (let i = 1; i <= 5; i += 1) {
+    const result = await enterWorkshop('settleP', `SETP${i}`);
+    assert.equal(result.data.entry.status, 'confirmed');
+    ownEntries.push(result.data.entry.id);
+  }
+  const fillA = await enterWorkshop('fillA', 'SETA');
+  const fillB = await enterWorkshop('fillB', 'SETB');
+  assert.equal((await enterWorkshop('settleP', 'SETB')).data.entry.status, 'waiting');
+  assert.equal((await enterWorkshop('settleP', 'SETA')).data.entry.status, 'waiting');
+  // Vacancies appear in both, but settleP is blocked at the limit.
+  await req('POST', `/api/participant/entries/${fillB.data.entry.id}/withdraw`, { token: reg.fillB.token });
+  await req('POST', `/api/participant/entries/${fillA.data.entry.id}/withdraw`, { token: reg.fillA.token });
+  let entries = (await myEntries('settleP')).entries;
+  assert.equal(entries.find((e) => e.eventCode === 'SETA').status, 'waiting');
+  assert.equal(entries.find((e) => e.eventCode === 'SETB').status, 'waiting');
+  // Releasing one allowance settles SETA before SETB (code ascending),
+  // so SETA promotes and SETB stays waiting at the limit again.
+  await req('POST', `/api/participant/entries/${ownEntries[0]}/withdraw`, { token: reg.settleP.token });
+  entries = (await myEntries('settleP')).entries;
+  assert.equal(entries.find((e) => e.eventCode === 'SETA').status, 'confirmed');
+  assert.equal(entries.find((e) => e.eventCode === 'SETB').status, 'waiting');
+  assert.equal((await myEntries('settleP')).allowance.confirmed, 5);
+
+  // Fresh entry after withdrawal: new ID, no former priority.
+  const first = await enterWorkshop('freshP', 'FREW');
+  assert.equal(first.data.entry.status, 'confirmed');
+  await req('POST', `/api/participant/entries/${first.data.entry.id}/withdraw`, { token: reg.freshP.token });
+  const second = await enterWorkshop('freshP', 'FREW');
+  assert.equal(second.status, 201);
+  assert.notEqual(second.data.entry.id, first.data.entry.id);
+  assert.equal(second.data.entry.status, 'confirmed');
+});
+
+test('task2 waiting withdrawal unlocks team; exact notice counts; empty division is a clean 409', async () => {
+  await createAndPublish(tokens.org1, eventBody('WUNLOCK', {
+    format: 'Competition', capacity: 1, opening: '2027-02-14T09:00', closing: '2027-02-16T09:00',
+  }));
+  await createAndPublish(tokens.org1, eventBody('NOTICEW', {
+    capacity: 1, opening: '2027-02-14T09:00', closing: '2027-02-16T09:00',
+  }));
+  for (const key of ['ucap1', 'ua1', 'ua2', 'ucap2', 'ub1', 'ub2', 'nfill', 'nwait', 'nodiv']) {
+    await registerParticipant(key, 'A');
+  }
+  await advanceClock('2027-02-14T09:00');
+
+  async function makeTeam(capKey, memberKeys) {
+    const formed = await req('POST', '/api/participant/teams', {
+      token: reg[capKey].token, body: { eventCode: 'WUNLOCK', name: `Team ${capKey}` },
+    });
+    assert.equal(formed.status, 201, JSON.stringify(formed.data));
+    for (const key of memberKeys) {
+      const inv = await req('POST', `/api/participant/teams/${formed.data.team.id}/invitations`, {
+        token: reg[capKey].token, body: { email: reg[key].email },
+      });
+      assert.equal((await req('POST', `/api/participant/invitations/${inv.data.invitation.id}/accept`, { token: reg[key].token })).status, 200);
+    }
+    return formed.data.team.id;
+  }
+  const team1 = await makeTeam('ucap1', ['ua1', 'ua2']);
+  const team2 = await makeTeam('ucap2', ['ub1', 'ub2']);
+  assert.equal((await req('POST', `/api/participant/teams/${team1}/enter`, { token: reg.ucap1.token })).data.entry.status, 'confirmed');
+  const waiting = await req('POST', `/api/participant/teams/${team2}/enter`, { token: reg.ucap2.token });
+  assert.equal(waiting.data.entry.status, 'waiting');
+  let teams = await req('GET', '/api/participant/teams', { token: reg.ucap2.token });
+  assert.equal(teams.data.teams.find((team) => team.id === team2).locked, true);
+  // Withdrawing the waiting entry unlocks the team, releases no place.
+  await req('POST', `/api/participant/entries/${waiting.data.entry.id}/withdraw`, { token: reg.ucap2.token });
+  teams = await req('GET', '/api/participant/teams', { token: reg.ucap2.token });
+  assert.equal(teams.data.teams.find((team) => team.id === team2).locked, false);
+  const claims = await req('GET', '/api/organizer/events/WUNLOCK/claims', { token: tokens.org1 });
+  assert.equal(claims.data.occupancy, 1);
+
+  // Exact notice counts for a confirm + promote flow.
+  const fill = await enterWorkshop('nfill', 'NOTICEW');
+  assert.equal(fill.data.entry.status, 'confirmed');
+  assert.equal((await myNotices('nfill')).notices.length, 1);
+  const wait = await enterWorkshop('nwait', 'NOTICEW');
+  assert.equal(wait.data.entry.status, 'waiting');
+  assert.equal((await myNotices('nwait')).notices.length, 1);
+  await req('POST', `/api/participant/entries/${fill.data.entry.id}/withdraw`, { token: reg.nfill.token });
+  assert.equal((await myNotices('nfill')).notices.length, 2);
+  const waitNotices = (await myNotices('nwait')).notices;
+  assert.equal(waitNotices.length, 2);
+  assert.deepEqual(waitNotices.map((n) => n.action).sort(), ['promoted', 'waiting']);
+
+  // Participant with no division: clean 409 with reason, never a 500.
+  await User.updateOne({ email: reg.nodiv.email }, { academicDivision: '' });
+  const noDivision = await enterWorkshop('nodiv', 'NOTICEW');
+  assert.equal(noDivision.status, 409);
+  assert.match(noDivision.data.message, /academic division/);
+  const noDivisionTeam = await req('POST', '/api/participant/teams', {
+    token: reg.nodiv.token, body: { eventCode: 'WUNLOCK', name: 'No Division' },
+  });
+  assert.equal(noDivisionTeam.status, 409);
 });
 
 test('seed provides configured festival, two organizers, both formats, all states', async () => {

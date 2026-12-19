@@ -15,11 +15,11 @@ import {
 const router = Router();
 router.use(requireAuth, requireRole('organizer'));
 
-async function ownEvent(req) {
+async function ownEvent(req, action = 'edit, publish or unpublish') {
   const event = await Event.findOne({ code: req.params.code }).populate('organizer', 'name');
   if (!event) throw new HttpError(404, `No event with code ${req.params.code} was found.`);
   if (!event.organizer._id.equals(req.user._id)) {
-    throw new HttpError(403, 'Only the owner may edit, publish or unpublish this event.');
+    throw new HttpError(403, `Only the owner may ${action} this event.`);
   }
   return event;
 }
@@ -59,9 +59,16 @@ router.get('/events', asyncRoute(async (req, res) => {
       event.title.toLowerCase().includes(search) || event.code.toLowerCase().includes(search));
   }
   events.sort(compareCode);
+  const enriched = [];
+  for (const event of events) {
+    enriched.push({
+      ...serializeEvent(event, clock),
+      registration: await registrationSummary(event, null),
+    });
+  }
   res.json({
     festival: serializeFestival(festival),
-    events: events.map((event) => serializeEvent(event, clock)),
+    events: enriched,
   });
 }));
 
@@ -148,7 +155,7 @@ router.post('/events/:code/unpublish', asyncRoute(async (req, res) => {
 router.get('/events/:code/claims', asyncRoute(async (req, res) => {
   const festival = await getFestival();
   if (!festival) throw new HttpError(400, 'The festival must be configured first.');
-  const event = await ownEvent(req);
+  const event = await ownEvent(req, 'inspect claims for');
   const summary = await registrationSummary(event, null);
   const entries = await Entry.find({ event: event._id });
   const waiting = entries.filter((e) => e.status === 'waiting').sort(comparePriority);
@@ -188,7 +195,7 @@ router.post('/events/:code/entries/:entryId/withdraw', asyncRoute(async (req, re
   const result = await withRegistrationLock(async () => {
     const festival = await getFestival();
     if (!festival) throw new HttpError(400, 'The festival must be configured first.');
-    const event = await ownEvent(req);
+    const event = await ownEvent(req, 'withdraw entries from');
     const entry = await Entry.findById(req.params.entryId).catch(() => null);
     if (!entry || !entry.event.equals(event._id)) throw new HttpError(404, 'Entry not found for this event.');
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';

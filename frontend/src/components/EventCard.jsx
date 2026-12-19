@@ -27,17 +27,19 @@ export default function EventCard({ event }) {
       </Link>
       <div className="card-head">
         <span className="code">{event.code}</span>
-        <span className={`badge badge-${event.state.toLowerCase()}`}>{event.state}</span>
+        <span className={`badge badge-${event.state.toLowerCase()}`}>State: {event.state}</span>
       </div>
       <h3><Link to={`/events/${event.code}`}>{event.title}</Link></h3>
       <p>Format: {event.format}</p>
       <p>Entry Fee: PKR {event.fee}</p>
       <p>Closing: {formatDateTime(event.closing)}</p>
-      {event.registration && (
+      {event.registration ? (
         <p>
           Vacancies: {event.registration.vacancies} · Queue Size: {event.registration.queueSize}
-          {event.registration.myStatus ? ` · My Status: ${event.registration.myStatus}` : ''}
+          {' '}· My Status: {event.registration.myStatus || 'Not entered'}
         </p>
+      ) : (
+        <p>My Status: Not entered</p>
       )}
     </article>
   );

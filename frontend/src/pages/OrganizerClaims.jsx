@@ -14,6 +14,7 @@ function ClaimTable({ title, claims, onWithdraw, reasons, setReasons }) {
               <tr>
                 <th>Position</th><th>Entry ID</th><th>Team / Entrant</th><th>Captain</th>
                 <th>Roster</th><th>Division</th><th>Status</th><th>Submitted</th>
+                <th>Confirmed</th><th>Withdrawal Reason</th>
                 <th>Blocking Members</th><th>Actions</th>
               </tr>
             </thead>
@@ -26,9 +27,11 @@ function ClaimTable({ title, claims, onWithdraw, reasons, setReasons }) {
                   <td>{claim.captain.name}</td>
                   <td>{claim.roster.map((member) => member.name).join(', ')}</td>
                   <td>{claim.division}</td>
-                  <td>{claim.status}</td>
+                  <td>Status: {claim.status}</td>
                   <td>{formatDateTime(claim.submittedAt)}</td>
-                  <td>{claim.blockingMembers.map((member) => member.name).join(', ') || '—'}</td>
+                  <td>{claim.confirmedAt ? formatDateTime(claim.confirmedAt) : '—'}</td>
+                  <td>{claim.withdrawReason || '—'}</td>
+                  <td>{claim.blockingMembers.map((member) => `${member.name} (${member.confirmed} of ${member.limit} confirmed)`).join(', ') || '—'}</td>
                   <td>
                     {(claim.status === 'confirmed' || claim.status === 'waiting') && (
                       <div>

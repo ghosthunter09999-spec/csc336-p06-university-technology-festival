@@ -22,7 +22,7 @@ router.get('/dashboard', asyncRoute(async (req, res) => {
   for (const event of events) eventTotals[eventState(event, clock)] += 1;
   const allEvents = events
     .slice()
-    .sort((a, b) => compareCode(a.code, b.code))
+    .sort((a, b) => compareCode(a, b))
     .map((event) => serializeEvent(event, clock));
   res.json({ festival: serializeFestival(festival), accountTotals, eventTotals, events: allEvents });
 }));

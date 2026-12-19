@@ -60,18 +60,18 @@ export default function EventDetails() {
           {registration && <><dt>Occupancy</dt><dd>{registration.occupancy}</dd></>}
           {registration && <><dt>Vacancies</dt><dd>{registration.vacancies}</dd></>}
           {registration && <><dt>Queue Size</dt><dd>{registration.queueSize}</dd></>}
-          {registration?.myStatus && <><dt>My Status</dt><dd>{registration.myStatus}</dd></>}
+          <dt>My Status</dt><dd>{registration?.myStatus || 'Not entered'}</dd>
         </dl>
         {isParticipant && event.state === 'Open' && event.format === 'Workshop' && !hasActiveEntry && (
           <div className="actions">
             <button type="button" onClick={requestPlace}>
-              {registration.vacancies > 0 ? 'Request a Place' : 'Join Waiting List'}
+              {registration && registration.vacancies > 0 ? 'Request a Place' : 'Join Waiting List'}
             </button>
           </div>
         )}
         {isParticipant && event.state === 'Open' && event.format === 'Competition' && (
           <div className="actions">
-            <Link className="button" to="/my-teams">Form or Enter a Team</Link>
+            <Link className="button" to={`/my-teams?competition=${event.code}`}>Form or Enter a Team</Link>
           </div>
         )}
         {isParticipant && hasActiveEntry && (
