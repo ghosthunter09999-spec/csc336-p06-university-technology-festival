@@ -4,6 +4,11 @@ import Event from './models/Event.js';
 import Festival from './models/Festival.js';
 import User from './models/User.js';
 import { Team, Invitation, Entry, Notice, Counter, Lock } from './models/Registration.js';
+import {
+  Venue, Allocation, Invoice, Payment, RefundInstallment,
+  Evaluation, RankingVersion, Appeal, AuditLog, IdempotencyRecord,
+} from './models/Program.js';
+import { backfillInvoices } from './utils/program.js';
 import { createUserAccount, normalizeEmail } from './utils/helpers.js';
 import { parseDateTime, addDaysToDateString, pktDateString } from './utils/time.js';
 
@@ -41,6 +46,33 @@ async function ensureSeedParticipant() {
   });
 }
 
+// Dedicated Task 3 judges, created only when SEED_JUDGE1/2/3_EMAIL and
+// matching SEED_JUDGE1/2/3_PASSWORD are provided (names optional).
+// Credentials come from the environment, never from code.
+async function ensureSeedJudges() {
+  const judges = [];
+  for (const i of [1, 2, 3]) {
+    const email = process.env[`SEED_JUDGE${i}_EMAIL`];
+    const password = process.env[`SEED_JUDGE${i}_PASSWORD`];
+    if (!email && !password) continue;
+    if (!email || !password) {
+      throw new Error(`SEED_JUDGE${i}_EMAIL and SEED_JUDGE${i}_PASSWORD must both be set to seed judge ${i}.`);
+    }
+    const existing = await User.findOne({ email: normalizeEmail(email) });
+    if (existing) {
+      if (existing.role === 'judge') judges.push(existing);
+      continue;
+    }
+    judges.push(await createUserAccount({
+      name: process.env[`SEED_JUDGE${i}_NAME`] || `Festival Judge ${i}`,
+      email,
+      password,
+      role: 'judge',
+    }));
+  }
+  return judges;
+}
+
 // Seeds a configured festival, an admin, two organizers and eight published
 // events covering both formats and all three states (Closed/Open/Upcoming).
 // Dates are relative to the seed day: the stored clock is set 10 days before
@@ -53,13 +85,27 @@ export async function seedDatabase({ reset = false } = {}) {
     // Festival already configured; still ensure the dedicated Task 2
     // participant exists when its environment variables are provided.
     const participant = await ensureSeedParticipant();
+    const judges = await ensureSeedJudges();
+    // Entries confirmed before the program was released each get an invoice.
+    await backfillInvoices(existingFestival.clock);
     return {
       seeded: false,
       reason: 'Festival already configured; set SEED_RESET=true to re-seed.',
       participant: participant ? participant.email : null,
+      judges: judges.map((judge) => judge.email),
     };
   }
   if (reset) {
+    await IdempotencyRecord.deleteMany({});
+    await AuditLog.deleteMany({});
+    await Appeal.deleteMany({});
+    await RankingVersion.deleteMany({});
+    await Evaluation.deleteMany({});
+    await RefundInstallment.deleteMany({});
+    await Payment.deleteMany({});
+    await Invoice.deleteMany({});
+    await Allocation.deleteMany({});
+    await Venue.deleteMany({});
     await Entry.deleteMany({});
     await Invitation.deleteMany({});
     await Notice.deleteMany({});
@@ -118,11 +164,14 @@ export async function seedDatabase({ reset = false } = {}) {
   await Event.insertMany(events.map((event) => ({ ...event, status: 'published' })));
 
   const participant = await ensureSeedParticipant();
+  const judges = await ensureSeedJudges();
+  await backfillInvoices(festival.clock);
   return {
     seeded: true,
     festival: { title: festival.title, firstDate, clock: clock.toISOString() },
-    accounts: [admin.email, organizer1.email, organizer2.email, ...(participant ? [participant.email] : [])],
+    accounts: [admin.email, organizer1.email, organizer2.email, ...(participant ? [participant.email] : []), ...judges.map((judge) => judge.email)],
     participant: participant ? participant.email : null,
+    judges: judges.map((judge) => judge.email),
     eventCodes: events.map((event) => event.code),
   };
 }

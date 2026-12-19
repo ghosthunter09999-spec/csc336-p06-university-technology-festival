@@ -11,7 +11,20 @@ export async function api(path, options = {}) {
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.message || 'Something went wrong.');
+  if (!response.ok) {
+    const err = new Error(data.message || 'Something went wrong.');
+    err.status = response.status;
+    err.data = data;
+    // Conflict payloads (allocation conflicts, obsolete version, superseded
+    // ranking) ride along so pages can list affected records / current state.
+    err.conflicts = data.conflicts || null;
+    err.allocation = data.allocation || null;
+    err.obsolete = Boolean(data.obsolete);
+    err.superseded = Boolean(data.superseded);
+    err.currentVersion = data.currentVersion ?? null;
+    err.ranking = data.ranking || null;
+    throw err;
+  }
   return data;
 }
 
@@ -40,6 +53,6 @@ export function toPktInputValue(iso) {
 export function roleHome(role) {
   if (role === 'organizer') return '/organizer-dashboard';
   if (role === 'admin') return '/admin-dashboard';
-  if (role === 'judge') return '/my-profile';
+  if (role === 'judge') return '/judge';
   return '/participant-dashboard';
 }

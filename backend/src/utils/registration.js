@@ -4,6 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { Team, Invitation, Entry, Notice, Counter, Lock } from '../models/Registration.js';
 import { HttpError, eventState, compareCode } from './festivalLogic.js';
 import { getFestival } from './helpers.js';
+import {
+  ensureInvoice, scheduleConflictsForEntry, applyWithdrawalFinance, audit,
+  allocationForEvent, serializeAllocation,
+} from './program.js';
 
 // Task 2 (P06) registration engine.
 //
@@ -290,6 +294,7 @@ export async function registrationSummary(event, viewer = null) {
     capacity: event.capacity,
     occupancy,
     vacancies: Math.max(0, event.capacity - occupancy),
+    remainingPlaces: Math.max(0, event.capacity - occupancy),
     queueSize,
     myStatus: null,
     myEntryId: null,
@@ -316,9 +321,14 @@ export async function registrationSummary(event, viewer = null) {
 export async function enrichEvents(events, clock, viewer, serializeEvent) {
   const enriched = [];
   for (const event of events) {
+    const registration = await registrationSummary(event, viewer);
+    const allocation = event.cancelled ? null : await allocationForEvent(event._id);
     enriched.push({
       ...serializeEvent(event, clock),
-      registration: await registrationSummary(event, viewer),
+      registration,
+      remainingPlaces: registration.remainingPlaces,
+      allocation: await serializeAllocation(allocation, event),
+      unscheduled: !allocation && !event.cancelled && event.status === 'published',
     });
   }
   return enriched;
@@ -356,7 +366,7 @@ export async function expireOtherInvitations(userId, eventId, exceptTeamId, date
 export async function settle(festival) {
   const clock = festival.clock;
   for (;;) {
-    const events = (await Event.find({ status: 'published' }))
+    const events = (await Event.find({ status: 'published', cancelled: { $ne: true } }))
       .filter((event) => isOpen(event, clock))
       .sort((a, b) => compareCode(a, b));
     let promoted = false;
@@ -367,7 +377,10 @@ export async function settle(festival) {
         .sort(comparePriority);
       let candidate = null;
       for (const entry of waiting) {
-        if ((await blockingMembers(entry.roster)).length === 0) {
+        // Allowance and schedule conflicts both prevent confirmation;
+        // skipped claims retain their places.
+        if ((await blockingMembers(entry.roster)).length === 0
+          && (await scheduleConflictsForEntry(entry, event)).length === 0) {
           candidate = entry;
           break;
         }
@@ -376,6 +389,12 @@ export async function settle(festival) {
       candidate.status = 'confirmed';
       candidate.confirmedAt = clock;
       await candidate.save();
+      await ensureInvoice(candidate, event, clock);
+      await audit({
+        eventCode: candidate.eventCode, action: 'entry-promoted', actor: null, at: clock,
+        before: { entryId: candidate._id.toString(), status: 'waiting' },
+        after: { entryId: candidate._id.toString(), status: 'confirmed' },
+      });
       await notify(candidate.memberIds, {
         eventCode: candidate.eventCode,
         action: 'promoted',
@@ -459,7 +478,8 @@ export async function submitEntry({ festival, event, team = null, captain, roste
       const waiting = await Entry.find({ event: event._id, status: 'waiting' });
       let eligibleWaiting = 0;
       for (const entry of waiting) {
-        if ((await blockingMembers(entry.roster)).length === 0) eligibleWaiting += 1;
+        if ((await blockingMembers(entry.roster)).length === 0
+          && (await scheduleConflictsForEntry(entry, event)).length === 0) eligibleWaiting += 1;
       }
       if (eligibleWaiting < vacancies) await declineIfBlocked();
     }
@@ -468,7 +488,12 @@ export async function submitEntry({ festival, event, team = null, captain, roste
   // Eligible waiting entries precede new applicants.
   await settle(festival);
   const vacancies = await declineIfBlocked();
-  const status = vacancies > 0 ? 'confirmed' : 'waiting';
+  // A schedule conflict prevents confirmation but not joining the queue:
+  // with a vacancy the entry waits instead of being declined.
+  const scheduleConflicts = vacancies > 0
+    ? await scheduleConflictsForEntry({ roster, memberIds }, event)
+    : [];
+  const status = vacancies > 0 && scheduleConflicts.length === 0 ? 'confirmed' : 'waiting';
   const entry = await Entry.create({
     event: event._id,
     eventCode: event.code,
@@ -485,6 +510,8 @@ export async function submitEntry({ festival, event, team = null, captain, roste
     confirmedAt: status === 'confirmed' ? clock : null,
     sequence: await nextSequence('entry'),
   });
+
+  if (status === 'confirmed') await ensureInvoice(entry, event, clock);
 
   if (team) {
     // Confirmation or waiting placement locks roster and captaincy and
@@ -514,7 +541,7 @@ export async function submitEntry({ festival, event, team = null, captain, roste
 
 // Withdraw an active entry. Caller validates the actor; repeating a
 // withdrawal has no further effect and generates no notice.
-export async function withdrawEntry({ festival, entry, actor, reason = '' }) {
+export async function withdrawEntry({ festival, entry, actor, reason = '', kind = null }) {
   if (entry.status === 'withdrawn') return { entry, repeated: true };
   if (entry.status === 'expired') {
     throw new HttpError(409, 'This entry has expired and cannot be withdrawn.');
@@ -523,6 +550,7 @@ export async function withdrawEntry({ festival, entry, actor, reason = '' }) {
   if (!(festival.clock < event.closing)) {
     throw new HttpError(409, 'Entries may be withdrawn only before registration closes.');
   }
+  const wasConfirmed = entry.status === 'confirmed';
   entry.status = 'withdrawn';
   entry.withdrawnAt = festival.clock;
   entry.withdrawReason = reason || '';
@@ -531,10 +559,20 @@ export async function withdrawEntry({ festival, entry, actor, reason = '' }) {
   if (entry.team) {
     await Team.updateOne({ _id: entry.team }, { locked: false });
   }
+  // Task 3 finance: voluntary withdrawal refunds 80% of the verified
+  // payment, an organizer withdrawal 100%; outstanding balance and any
+  // pending submission are voided.
+  const withdrawalKind = kind || (actor._id.equals(entry.captain) ? 'voluntary' : 'organizer');
+  const invoice = wasConfirmed
+    ? await applyWithdrawalFinance(entry, withdrawalKind, festival.clock, actor)
+    : null;
+  const refundNote = invoice
+    ? ` Refund entitlement: PKR ${invoice.refundEntitlement} of PKR ${invoice.verifiedAmount} verified; outstanding balance voided.`
+    : '';
   await notify(entry.memberIds, {
     eventCode: entry.eventCode,
     action: 'withdrawn',
-    message: `The entry for ${entry.eventCode}${entry.teamName ? ` (team ${entry.teamName})` : ''} has been withdrawn.${reason ? ` Reason: ${reason}` : ''}`,
+    message: `The entry for ${entry.eventCode}${entry.teamName ? ` (team ${entry.teamName})` : ''} has been withdrawn.${reason ? ` Reason: ${reason}` : ''}${refundNote}`,
     teamName: entry.teamName,
     reason: reason || '',
     entry,
@@ -542,7 +580,7 @@ export async function withdrawEntry({ festival, entry, actor, reason = '' }) {
   });
   // Settle eligible waiting claims across all open events.
   await settle(festival);
-  return { entry, repeated: false };
+  return { entry, repeated: false, invoice };
 }
 
 // Apply every closing time crossed by a clock advance: outstanding
@@ -551,6 +589,7 @@ export async function withdrawEntry({ festival, entry, actor, reason = '' }) {
 export async function applyClosings(oldClock, newClock) {
   const events = (await Event.find({
     status: 'published',
+    cancelled: { $ne: true },
     closing: { $gt: oldClock, $lte: newClock },
   })).sort((a, b) => a.closing - b.closing || compareCode(a, b));
   for (const event of events) {
@@ -562,6 +601,11 @@ export async function applyClosings(oldClock, newClock) {
       entry.status = 'expired';
       entry.expiredAt = event.closing;
       await entry.save();
+      await audit({
+        eventCode: entry.eventCode, action: 'waiting-expired', actor: null, at: event.closing,
+        before: { entryId: entry._id.toString(), status: 'waiting' },
+        after: { entryId: entry._id.toString(), status: 'expired' },
+      });
       if (entry.team) await Team.updateOne({ _id: entry.team }, { locked: false });
       await notify(entry.memberIds, {
         eventCode: entry.eventCode,

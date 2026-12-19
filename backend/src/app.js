@@ -8,6 +8,10 @@ import publicRoutes from './routes/publicRoutes.js';
 import organizerRoutes from './routes/organizerRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import participantRoutes from './routes/participantRoutes.js';
+import {
+  programPublicRoutes, programParticipantRoutes, programOrganizerRoutes,
+  programAdminRoutes, programJudgeRoutes,
+} from './routes/programRoutes.js';
 
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || true }));
@@ -15,9 +19,14 @@ app.use(express.json());
 
 app.use('/api/auth', authRoutes);
 app.use('/api', publicRoutes);
+app.use('/api', programPublicRoutes);
 app.use('/api/organizer', organizerRoutes);
+app.use('/api/organizer', programOrganizerRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/admin', programAdminRoutes);
 app.use('/api/participant', participantRoutes);
+app.use('/api/participant', programParticipantRoutes);
+app.use('/api/judge', programJudgeRoutes);
 
 // When run as a long-lived server (npm start) the backend also serves the
 // built frontend. On Vercel the built SPA is served from the CDN instead
@@ -40,7 +49,7 @@ app.use('/api', (req, res) => {
 app.use((err, req, res, next) => {
   const status = err.status || 500;
   if (status >= 500) console.error(err);
-  res.status(status).json({ message: err.message || 'Something went wrong.' });
+  res.status(status).json({ message: err.message || 'Something went wrong.', ...(err.data || {}) });
 });
 
 export default app;

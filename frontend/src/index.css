@@ -215,3 +215,32 @@ dl.details dd { margin: 0; font-weight: 550; }
   .details-image { height: 220px; }
   .brand { font-size: 1rem; }
 }
+
+/* Task 3 program views */
+.badge-cancelled { background: #1e293b; color: #f8fafc; }
+.section-card {
+  background: rgba(255,255,255,0.95); border: 1px solid rgba(226,232,240,0.9);
+  border-radius: var(--radius); padding: 1.5rem; box-shadow: var(--shadow);
+  margin: 1.5rem 0;
+}
+.section-card > h2 { margin-top: 0; }
+.check-row {
+  display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap;
+  padding: 0.55rem 0; border-bottom: 1px solid var(--line);
+}
+.check-row span { flex: 1 1 180px; font-weight: 600; }
+.check-row label { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 550; }
+.check-row input[type="radio"], .check-row input[type="checkbox"] { width: auto; }
+pre.json {
+  margin: 0; max-width: 340px; max-height: 220px; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+  font-size: 0.78rem; background: #f8fafc; border-radius: 10px; padding: 0.6rem;
+}
+textarea { min-height: 90px; resize: vertical; }
+td .field { margin-bottom: 0.6rem; }
+td .actions button, td .actions .button { padding: 0.45rem 0.9rem; font-size: 0.9rem; }
+@media (max-width: 760px) {
+  .section-card { padding: 1.1rem; }
+  .nav a, .nav button { width: 100%; text-align: left; }
+  pre.json { max-width: 220px; }
+}

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { formatDateTime } from '../services/api.js';
+import { AllocationText } from './ProgramBits.jsx';
 
 const EVENT_IMAGES = {
   COMP101: '/images/coding.webp', // Speed Coding Challenge
@@ -33,6 +34,10 @@ export default function EventCard({ event }) {
       <p>Format: {event.format}</p>
       <p>Entry Fee: PKR {event.fee}</p>
       <p>Closing: {formatDateTime(event.closing)}</p>
+      <p>Session: <AllocationText event={event} /></p>
+      {event.remainingPlaces !== undefined && event.remainingPlaces !== null && (
+        <p>Remaining Places: {event.remainingPlaces}</p>
+      )}
       {event.registration ? (
         <p>
           Vacancies: {event.registration.vacancies} · Queue Size: {event.registration.queueSize}

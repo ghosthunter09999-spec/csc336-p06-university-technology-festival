@@ -16,6 +16,7 @@ export default function ManageEvents() {
   const [editingOpened, setEditingOpened] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -60,6 +61,8 @@ export default function ManageEvents() {
 
   async function handleSave(e) {
     e.preventDefault();
+    if (busy) return;
+    setBusy('save');
     setError('');
     setSuccess('');
     const body = { ...form, capacity: Number(form.capacity), fee: Number(form.fee) };
@@ -76,10 +79,14 @@ export default function ManageEvents() {
       await load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy('');
     }
   }
 
   async function handlePublishToggle(event) {
+    if (busy) return;
+    setBusy(`publish-${event.code}`);
     setError('');
     setSuccess('');
     const action = event.status === 'published' ? 'unpublish' : 'publish';
@@ -89,6 +96,8 @@ export default function ManageEvents() {
       await load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy('');
     }
   }
 
@@ -147,7 +156,7 @@ export default function ManageEvents() {
             <input id="closing" type="datetime-local" step="60" value={form.closing} onChange={(e) => change('closing', e.target.value)} disabled={editingOpened} required />
           </div>
           <div className="actions">
-            <button type="submit">Save</button>
+            <button type="submit" disabled={Boolean(busy)}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
             <button type="button" className="secondary" onClick={() => { setForm(null); setEditingCode(null); }}>Cancel</button>
           </div>
         </form>
@@ -174,13 +183,20 @@ export default function ManageEvents() {
                 <td>{event.registration ? event.registration.queueSize : '—'}</td>
                 <td>
                   <div className="actions" style={{ marginTop: 0 }}>
-                    <button type="button" className="secondary" onClick={() => startEdit(event)}>Edit</button>
-                    {event.status === 'published'
-                      ? <Link className="button secondary" to={`/manage-events/${event.code}/claims`}>Claims</Link>
+                    {!event.cancelled && (
+                      <button type="button" className="secondary" onClick={() => startEdit(event)}>Edit</button>
+                    )}
+                    {event.status === 'published' && !event.cancelled ? (
+                      <>
+                        <Link className="button secondary" to={`/manage-events/${event.code}/claims`}>Claims</Link>
+                        <Link className="button secondary" to={`/manage-events/${event.code}/program`}>Schedule / Judges / Attendance / Results</Link>
+                      </>
+                    ) : event.cancelled
+                      ? <span>Cancelled — cannot be reopened</span>
                       : <span>Claims available after publishing</span>}
-                    {event.status === 'draft'
-                      ? <button type="button" onClick={() => handlePublishToggle(event)}>Publish</button>
-                      : <button type="button" onClick={() => handlePublishToggle(event)}>Unpublish</button>}
+                    {!event.cancelled && (event.status === 'draft'
+                      ? <button type="button" disabled={Boolean(busy)} onClick={() => handlePublishToggle(event)}>Publish</button>
+                      : <button type="button" disabled={Boolean(busy)} onClick={() => handlePublishToggle(event)}>Unpublish</button>)}
                   </div>
                 </td>
               </tr>

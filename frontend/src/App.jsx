@@ -16,6 +16,18 @@ import MyEntries from './pages/MyEntries.jsx';
 import MyTeams from './pages/MyTeams.jsx';
 import Notices from './pages/Notices.jsx';
 import OrganizerClaims from './pages/OrganizerClaims.jsx';
+import Program from './pages/Program.jsx';
+import Results from './pages/Results.jsx';
+import MySchedule from './pages/MySchedule.jsx';
+import MyStatements from './pages/MyStatements.jsx';
+import MyResults from './pages/MyResults.jsx';
+import OrganizerEventProgram from './pages/OrganizerEventProgram.jsx';
+import AdminVenues from './pages/AdminVenues.jsx';
+import AdminPayments from './pages/AdminPayments.jsx';
+import AdminReports from './pages/AdminReports.jsx';
+import AdminAudit from './pages/AdminAudit.jsx';
+import AdminAppeals from './pages/AdminAppeals.jsx';
+import JudgeDashboard from './pages/JudgeDashboard.jsx';
 import { api } from './services/api.js';
 
 function Protected({ roles, children }) {
@@ -70,17 +82,28 @@ function Navigation() {
       <nav className={open ? 'nav open' : 'nav'}>
         <NavLink to="/" onClick={close}>Home</NavLink>
         <NavLink to="/events" onClick={close}>Events</NavLink>
+        <NavLink to="/program" onClick={close}>Program</NavLink>
+        <NavLink to="/results" onClick={close}>Results</NavLink>
         {!user && <NavLink to="/register" onClick={close}>Register</NavLink>}
         {!user && <NavLink to="/sign-in" onClick={close}>Sign In</NavLink>}
         {user?.role === 'participant' && <NavLink to="/participant-dashboard" onClick={close}>Participant Dashboard</NavLink>}
         {user?.role === 'participant' && <NavLink to="/my-entries" onClick={close}>My Entries</NavLink>}
         {user?.role === 'participant' && <NavLink to="/my-teams" onClick={close}>My Teams</NavLink>}
+        {user?.role === 'participant' && <NavLink to="/my-schedule" onClick={close}>My Schedule</NavLink>}
+        {user?.role === 'participant' && <NavLink to="/my-statements" onClick={close}>My Statements</NavLink>}
+        {user?.role === 'participant' && <NavLink to="/my-results" onClick={close}>My Results</NavLink>}
         {user?.role === 'participant' && <NavLink to="/notices" onClick={close}>Notices ({unread})</NavLink>}
         {(user?.role === 'participant' || user?.role === 'judge') && <NavLink to="/my-profile" onClick={close}>My Profile</NavLink>}
         {user?.role === 'organizer' && <NavLink to="/organizer-dashboard" onClick={close}>Organizer Dashboard</NavLink>}
         {user?.role === 'organizer' && <NavLink to="/manage-events" onClick={close}>Manage Events</NavLink>}
         {user?.role === 'admin' && <NavLink to="/admin-dashboard" onClick={close}>Admin Dashboard</NavLink>}
         {user?.role === 'admin' && <NavLink to="/users" onClick={close}>Users</NavLink>}
+        {user?.role === 'admin' && <NavLink to="/admin/venues" onClick={close}>Venues</NavLink>}
+        {user?.role === 'admin' && <NavLink to="/admin/payments" onClick={close}>Payments</NavLink>}
+        {user?.role === 'admin' && <NavLink to="/admin/reports" onClick={close}>Reports</NavLink>}
+        {user?.role === 'admin' && <NavLink to="/admin/audit" onClick={close}>Audit</NavLink>}
+        {user?.role === 'admin' && <NavLink to="/admin/appeals" onClick={close}>Appeals</NavLink>}
+        {user?.role === 'judge' && <NavLink to="/judge" onClick={close}>Judge Dashboard</NavLink>}
         {user && <span className="nav-user">{user.name} ({user.role})</span>}
         {user && <button type="button" onClick={handleSignOut}>Sign Out</button>}
       </nav>
@@ -96,6 +119,8 @@ export default function App() {
         <Route path="/" element={<Home />} />
         <Route path="/events" element={<Events />} />
         <Route path="/events/:code" element={<EventDetails />} />
+        <Route path="/program" element={<Program />} />
+        <Route path="/results" element={<Results />} />
         <Route path="/sign-in" element={<SignIn />} />
         <Route path="/register" element={<Register />} />
         <Route path="/participant-dashboard" element={<Protected roles={['participant']}><ParticipantDashboard /></Protected>} />
@@ -108,6 +133,17 @@ export default function App() {
         <Route path="/my-teams" element={<Protected roles={['participant']}><MyTeams /></Protected>} />
         <Route path="/notices" element={<Protected roles={['participant']}><Notices /></Protected>} />
         <Route path="/manage-events/:code/claims" element={<Protected roles={['organizer']}><OrganizerClaims /></Protected>} />
+        <Route path="/my-schedule" element={<Protected roles={['participant']}><MySchedule /></Protected>} />
+        <Route path="/my-statements" element={<Protected roles={['participant']}><MyStatements /></Protected>} />
+        <Route path="/my-results" element={<Protected roles={['participant']}><MyResults /></Protected>} />
+        <Route path="/manage-events/:code/program" element={<Protected roles={['organizer']}><OrganizerEventProgram /></Protected>} />
+        <Route path="/admin/venues" element={<Protected roles={['admin']}><AdminVenues /></Protected>} />
+        <Route path="/admin/payments" element={<Protected roles={['admin']}><AdminPayments /></Protected>} />
+        <Route path="/admin/reports" element={<Protected roles={['admin']}><AdminReports /></Protected>} />
+        <Route path="/admin/audit" element={<Protected roles={['admin']}><AdminAudit /></Protected>} />
+        <Route path="/admin/appeals" element={<Protected roles={['admin']}><AdminAppeals /></Protected>} />
+        <Route path="/judge" element={<Protected roles={['judge']}><JudgeDashboard /></Protected>} />
+        <Route path="/judge/:code" element={<Protected roles={['judge']}><JudgeDashboard /></Protected>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <footer className="site-footer">

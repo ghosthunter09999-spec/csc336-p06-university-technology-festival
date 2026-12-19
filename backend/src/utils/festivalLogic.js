@@ -10,6 +10,7 @@ export class HttpError extends Error {
 }
 
 export function eventState(event, clock) {
+  if (event.cancelled) return 'Cancelled';
   if (event.status === 'draft') return 'Draft';
   const now = clock.getTime();
   if (now < event.opening.getTime()) return 'Upcoming';
@@ -31,6 +32,9 @@ export function serializeEvent(event, clock) {
     closing: event.closing.toISOString(),
     status: event.status,
     state: eventState(event, clock),
+    cancelled: Boolean(event.cancelled),
+    cancelledAt: event.cancelledAt ? event.cancelledAt.toISOString() : null,
+    cancellationReason: event.cancellationReason || '',
     organizerId: (organizer?._id || organizer).toString(),
     organizerName: organizer?.name || '',
   };

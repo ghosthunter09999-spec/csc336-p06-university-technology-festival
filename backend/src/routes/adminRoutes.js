@@ -18,7 +18,7 @@ router.get('/dashboard', asyncRoute(async (req, res) => {
   const accountTotals = { participant: 0, organizer: 0, admin: 0, judge: 0 };
   for (const user of users) accountTotals[user.role] += 1;
   const events = await Event.find().populate('organizer', 'name');
-  const eventTotals = { Draft: 0, Upcoming: 0, Open: 0, Closed: 0 };
+  const eventTotals = { Draft: 0, Upcoming: 0, Open: 0, Closed: 0, Cancelled: 0 };
   for (const event of events) eventTotals[eventState(event, clock)] += 1;
   const allEvents = events
     .slice()

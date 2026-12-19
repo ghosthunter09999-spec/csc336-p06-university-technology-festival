@@ -26,6 +26,9 @@ export default function ParticipantDashboard() {
       <div className="actions">
         <Link className="button" to="/my-entries">My Entries</Link>
         <Link className="button secondary" to="/my-teams">My Teams</Link>
+        <Link className="button secondary" to="/my-schedule">My Schedule</Link>
+        <Link className="button secondary" to="/my-statements">My Statements</Link>
+        <Link className="button secondary" to="/my-results">My Results</Link>
         <Link className="button secondary" to="/notices">Notices</Link>
       </div>
       {data?.confirmations?.length > 0 && (

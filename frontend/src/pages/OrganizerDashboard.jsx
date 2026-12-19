@@ -17,7 +17,7 @@ export default function OrganizerDashboard() {
       {data?.festival && <p>Current Festival Time: {formatDateTime(data.festival.clock)}</p>}
       {data && (
         <div className="counts">
-          {['Draft', 'Upcoming', 'Open', 'Closed'].map((state) => (
+          {['Draft', 'Upcoming', 'Open', 'Closed', 'Cancelled'].map((state) => (
             <div className="count-card" key={state}>
               <strong>{data.counts[state]}</strong>
               {state} Events

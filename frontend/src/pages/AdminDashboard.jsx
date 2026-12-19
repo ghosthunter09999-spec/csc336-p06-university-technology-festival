@@ -10,6 +10,8 @@ export default function AdminDashboard() {
   const [advanceTo, setAdvanceTo] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState('');
+  const [cancelReasons, setCancelReasons] = useState({});
 
   const load = useCallback(async () => {
     try {
@@ -29,6 +31,8 @@ export default function AdminDashboard() {
 
   async function handleConfigure(e) {
     e.preventDefault();
+    if (busy) return;
+    setBusy('configure');
     setError('');
     setSuccess('');
     const body = { title, firstDate };
@@ -39,11 +43,37 @@ export default function AdminDashboard() {
       await load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function handleCancelEvent(event) {
+    if (busy) return;
+    const reason = (cancelReasons[event.code] || '').trim();
+    if (!reason) {
+      setError(`A cancellation reason is required for ${event.code}.`);
+      return;
+    }
+    if (!window.confirm(`Cancel event ${event.code}? This cannot be reopened.`)) return;
+    setBusy(`cancel-${event.code}`);
+    setError('');
+    setSuccess('');
+    try {
+      await api(`/admin/events/${event.code}/cancel`, { method: 'POST', body: { reason } });
+      setSuccess(`Event ${event.code} cancelled. Verified payments are fully refundable.`);
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy('');
     }
   }
 
   async function handleAdvanceClock(e) {
     e.preventDefault();
+    if (busy) return;
+    setBusy('advance-clock');
     setError('');
     setSuccess('');
     try {
@@ -52,6 +82,8 @@ export default function AdminDashboard() {
       await load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy('');
     }
   }
 
@@ -82,7 +114,7 @@ export default function AdminDashboard() {
           </div>
           <h2>Event Totals by State</h2>
           <div className="counts">
-            {['Draft', 'Upcoming', 'Open', 'Closed'].map((state) => (
+            {['Draft', 'Upcoming', 'Open', 'Closed', 'Cancelled'].map((state) => (
               <div className="count-card" key={state}>
                 <strong>{data.eventTotals[state]}</strong>
                 {state} Events
@@ -92,13 +124,22 @@ export default function AdminDashboard() {
         </>
       )}
 
+      <div className="actions" style={{ marginBottom: '1.5rem' }}>
+        <Link className="button" to="/users">Users</Link>
+        <Link className="button secondary" to="/admin/venues">Venues</Link>
+        <Link className="button secondary" to="/admin/payments">Payments</Link>
+        <Link className="button secondary" to="/admin/reports">Reports</Link>
+        <Link className="button secondary" to="/admin/audit">Audit</Link>
+        <Link className="button secondary" to="/admin/appeals">Appeals</Link>
+      </div>
+
       {data?.events && (
         <>
           <h2>All Events</h2>
           {data.events.length === 0 && <p>No events yet.</p>}
           <div className="table-wrap" style={{ marginBottom: '1.5rem' }}>
             <table>
-              <thead><tr><th>Code</th><th>Title</th><th>Format</th><th>State</th><th>Organizer</th></tr></thead>
+              <thead><tr><th>Code</th><th>Title</th><th>Format</th><th>State</th><th>Organizer</th><th>Cancel Event</th></tr></thead>
               <tbody>
                 {data.events.map((event) => (
                   <tr key={event.code}>
@@ -107,6 +148,31 @@ export default function AdminDashboard() {
                     <td>{event.format}</td>
                     <td>{event.state}</td>
                     <td>{event.organizerName}</td>
+                    <td>
+                      {event.cancelled || event.state === 'Cancelled' ? (
+                        <span>Cancelled{event.cancellationReason ? `: ${event.cancellationReason}` : ''}</span>
+                      ) : event.status === 'published' ? (
+                        <div>
+                          <div className="field">
+                            <label htmlFor={`cancel-reason-${event.code}`}>Cancellation Reason</label>
+                            <input
+                              id={`cancel-reason-${event.code}`}
+                              value={cancelReasons[event.code] || ''}
+                              onChange={(e) => setCancelReasons({
+                                ...cancelReasons, [event.code]: e.target.value,
+                              })}
+                              placeholder="Required to cancel"
+                            />
+                          </div>
+                          <button
+                            type="button" disabled={Boolean(busy)}
+                            onClick={() => handleCancelEvent(event)}
+                          >
+                            {busy === `cancel-${event.code}` ? 'Cancelling…' : 'Cancel Event'}
+                          </button>
+                        </div>
+                      ) : <span>Publish before cancelling</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -142,7 +208,7 @@ export default function AdminDashboard() {
               <label htmlFor="advanceTo">Date and Time</label>
               <input id="advanceTo" type="datetime-local" step="60" value={advanceTo} onChange={(e) => setAdvanceTo(e.target.value)} required />
             </div>
-            <button type="submit">Advance Clock</button>
+            <button type="submit" disabled={Boolean(busy)}>Advance Clock</button>
           </form>
         </>
       )}

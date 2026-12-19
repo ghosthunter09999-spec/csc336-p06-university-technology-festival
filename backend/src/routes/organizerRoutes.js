@@ -11,6 +11,10 @@ import {
   withRegistrationLock, registrationSummary, serializeEntry,
   comparePriority, blockingMembers, withdrawEntry,
 } from '../utils/registration.js';
+import {
+  allocationForEvent, seatNeed, scheduleConflictsForEntry, statementFor,
+} from '../utils/program.js';
+import { Venue } from '../models/Program.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('organizer'));
@@ -29,6 +33,7 @@ async function assertP06(organizerId, candidate, excludeEventId = null) {
   const others = await Event.find({
     organizer: organizerId,
     status: 'published',
+    cancelled: { $ne: true },
     format: 'Competition',
     ...(excludeEventId ? { _id: { $ne: excludeEventId } } : {}),
   });
@@ -44,7 +49,7 @@ router.get('/dashboard', asyncRoute(async (req, res) => {
   const festival = await getFestival();
   const clock = festival ? festival.clock : new Date(0);
   const owned = await Event.find({ organizer: req.user._id });
-  const counts = { Draft: 0, Upcoming: 0, Open: 0, Closed: 0 };
+  const counts = { Draft: 0, Upcoming: 0, Open: 0, Closed: 0, Cancelled: 0 };
   for (const event of owned) counts[eventState(event, clock)] += 1;
   res.json({ festival: serializeFestival(festival), counts, total: owned.length });
 }));
@@ -86,6 +91,9 @@ router.put('/events/:code', asyncRoute(async (req, res) => {
   const festival = await getFestival();
   if (!festival) throw new HttpError(400, 'The festival must be configured first.');
   const event = await ownEvent(req);
+  if (event.cancelled) {
+    throw new HttpError(409, `${event.code} has been cancelled and cannot be reopened or edited.`);
+  }
   const body = req.body || {};
   if (body.code !== undefined && body.code !== event.code) {
     throw new HttpError(400, 'Code is immutable and cannot be changed.');
@@ -107,6 +115,16 @@ router.put('/events/:code', asyncRoute(async (req, res) => {
     // Reject edits that would violate P06, preserving the published record.
     await assertP06(req.user._id, fields, event._id);
   }
+  // A capacity (or format) increase that breaks an existing allocation's
+  // seat need is rejected; a reduction preserves the allocation.
+  const allocation = await allocationForEvent(event._id);
+  if (allocation) {
+    const venue = await Venue.findById(allocation.venue);
+    const need = seatNeed({ format: fields.format, capacity: fields.capacity });
+    if (venue && need > venue.seats) {
+      throw new HttpError(409, `This change would need ${need} seats, but ${event.code} is allocated to ${venue.code} with ${venue.seats} seats. Move the session first.`);
+    }
+  }
   Object.assign(event, fields);
   await event.save();
   res.json({ event: serializeEvent(event, festival.clock) });
@@ -116,6 +134,7 @@ router.post('/events/:code/publish', asyncRoute(async (req, res) => {
   const festival = await getFestival();
   if (!festival) throw new HttpError(400, 'The festival must be configured first.');
   const event = await ownEvent(req);
+  if (event.cancelled) throw new HttpError(409, `${event.code} has been cancelled and cannot be reopened.`);
   if (event.status === 'published') throw new HttpError(409, 'This event is already published.');
   if (!(festival.clock < event.opening)) {
     throw new HttpError(409, 'Publication is permitted only before opening.');
@@ -140,6 +159,7 @@ router.post('/events/:code/unpublish', asyncRoute(async (req, res) => {
   const festival = await getFestival();
   if (!festival) throw new HttpError(400, 'The festival must be configured first.');
   const event = await ownEvent(req);
+  if (event.cancelled) throw new HttpError(409, `${event.code} has been cancelled and cannot be reopened.`);
   if (event.status !== 'published') throw new HttpError(409, 'This event is not published.');
   if (!(festival.clock < event.opening)) {
     throw new HttpError(409, 'Unpublication is permitted only before opening.');
@@ -167,6 +187,8 @@ router.get('/events/:code/claims', asyncRoute(async (req, res) => {
     ...serializeEntry(entry),
     position,
     blockingMembers: entry.status === 'waiting' ? await blockingMembers(entry.roster) : [],
+    scheduleConflicts: entry.status === 'waiting'
+      ? await scheduleConflictsForEntry(entry, event) : [],
   });
   const waitingClaims = [];
   for (let i = 0; i < waiting.length; i += 1) waitingClaims.push(await withBlockers(waiting[i], i + 1));
@@ -202,9 +224,13 @@ router.post('/events/:code/entries/:entryId/withdraw', asyncRoute(async (req, re
     if (entry.status !== 'withdrawn' && !reason) {
       throw new HttpError(400, 'The event owner must give a reason to withdraw an entry.');
     }
-    return withdrawEntry({ festival, entry, actor: req.user, reason });
+    return withdrawEntry({ festival, entry, actor: req.user, reason, kind: 'organizer' });
   });
-  res.json({ entry: serializeEntry(result.entry), repeated: result.repeated });
+  res.json({
+    entry: serializeEntry(result.entry),
+    repeated: result.repeated,
+    statement: result.entry.confirmedAt ? await statementFor(result.entry) : null,
+  });
 }));
 
 export default router;

@@ -837,11 +837,307 @@ test('task2 waiting withdrawal unlocks team; exact notice counts; empty division
   assert.equal(noDivisionTeam.status, 409);
 });
 
+
+// --- Task 3 (P06) program, payments, attendance, judging -------------------
+
+async function makeJudge(key) {
+  const created = await req('POST', '/api/admin/users', {
+    token: tokens.admin,
+    body: { name: key, email: `${key}@test.local`, password: 'password123', role: 'judge' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  tokens[key] = await signIn(`${key}@test.local`);
+  return created.data.user.id;
+}
+async function statementOf(key, entryId) {
+  const result = await req('GET', `/api/participant/entries/${entryId}/statement`, { token: reg[key].token });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  return result.data.statement;
+}
+async function payAndVerify(key, entryId, reference) {
+  const statement = await statementOf(key, entryId);
+  const paid = await req('POST', `/api/participant/entries/${entryId}/payments`, {
+    token: reg[key].token, body: { reference, amount: statement.invoice.balance },
+  });
+  assert.equal(paid.status, 201, JSON.stringify(paid.data));
+  const verified = await req('POST', `/api/admin/payments/${paid.data.payment.id}/verify`, { token: tokens.admin });
+  assert.equal(verified.status, 200, JSON.stringify(verified.data));
+  return paid.data.payment;
+}
+
+test('task3 venues, allocation conflicts, version, simultaneous reservation', async () => {
+  for (const [code, seats] of [['V1', 10], ['V2', 100], ['V3', 100]]) {
+    const venue = await req('POST', '/api/admin/venues', { token: tokens.admin, body: { code, name: `Venue ${code}`, seats } });
+    assert.equal(venue.status, 201, JSON.stringify(venue.data));
+  }
+  const dupVenue = await req('POST', '/api/admin/venues', { token: tokens.admin, body: { code: 'v1', name: 'Copy', seats: 5 } });
+  assert.equal(dupVenue.status, 409);
+  await createAndPublish(tokens.org1, eventBody('ALLOC1', { format: 'Competition', capacity: 2, opening: '2027-02-15T09:00', closing: '2027-02-17T09:00' }));
+  await createAndPublish(tokens.org1, eventBody('ALLOC2', { capacity: 11, opening: '2027-02-15T09:00', closing: '2027-02-17T09:00' }));
+  await createAndPublish(tokens.org2, eventBody('ALLOC3', { capacity: 5, opening: '2027-02-15T09:00', closing: '2027-02-17T09:00' }));
+  // Competition needs 5*2=10 seats: fits V1 exactly.
+  const alloc = await req('PUT', '/api/organizer/events/ALLOC1/allocation', {
+    token: tokens.org1, body: { venueCode: 'V1', day: '2027-02-20', start: '09:00', end: '10:00', expectedVersion: 0 },
+  });
+  assert.equal(alloc.status, 200, JSON.stringify(alloc.data));
+  assert.equal(alloc.data.allocation.version, 1);
+  // Workshop needs 11 seats > V1.
+  const seatFail = await req('PUT', '/api/organizer/events/ALLOC2/allocation', {
+    token: tokens.org1, body: { venueCode: 'V1', day: '2027-02-20', start: '10:00', end: '11:00' },
+  });
+  assert.equal(seatFail.status, 409);
+  // Venue overlap rejected with affected record identified; back-to-back ok.
+  const overlap = await req('PUT', '/api/organizer/events/ALLOC3/allocation', {
+    token: tokens.org2, body: { venueCode: 'V1', day: '2027-02-20', start: '09:30', end: '10:30' },
+  });
+  assert.equal(overlap.status, 409);
+  assert.match(JSON.stringify(overlap.data.conflicts), /ALLOC1/);
+  const backToBack = await req('PUT', '/api/organizer/events/ALLOC3/allocation', {
+    token: tokens.org2, body: { venueCode: 'V1', day: '2027-02-20', start: '10:00', end: '11:00' },
+  });
+  assert.equal(backToBack.status, 200, JSON.stringify(backToBack.data));
+  // Obsolete version rejected, current allocation retrievable.
+  const obsolete = await req('PUT', '/api/organizer/events/ALLOC1/allocation', {
+    token: tokens.org1, body: { venueCode: 'V2', day: '2027-02-20', start: '09:00', end: '10:00', expectedVersion: 0 },
+  });
+  assert.equal(obsolete.status, 409);
+  assert.equal(obsolete.data.allocation.version, 1);
+  const current = await req('GET', '/api/organizer/events/ALLOC1/allocation', { token: tokens.org1 });
+  assert.equal(current.data.allocation.venueCode, 'V1');
+  // Seat reduction below existing allocation need rejected.
+  const shrink = await req('PUT', '/api/admin/venues/V1', { token: tokens.admin, body: { name: 'Venue V1', seats: 9 } });
+  assert.equal(shrink.status, 409);
+  // Simultaneous incompatible reservations: only one succeeds.
+  await createAndPublish(tokens.org1, eventBody('ALLOC4', { capacity: 5, opening: '2027-02-15T09:00', closing: '2027-02-17T09:00' }));
+  await createAndPublish(tokens.org2, eventBody('ALLOC5', { capacity: 5, opening: '2027-02-15T09:00', closing: '2027-02-17T09:00' }));
+  const [r1, r2] = await Promise.all([
+    req('PUT', '/api/organizer/events/ALLOC4/allocation', { token: tokens.org1, body: { venueCode: 'V3', day: '2027-02-21', start: '09:00', end: '10:00' } }),
+    req('PUT', '/api/organizer/events/ALLOC5/allocation', { token: tokens.org2, body: { venueCode: 'V3', day: '2027-02-21', start: '09:00', end: '10:00' } }),
+  ]);
+  assert.deepEqual([r1.status, r2.status].sort(), [200, 409]);
+  // Program browse by day/venue + unscheduled.
+  const program = await req('GET', '/api/program?day=2027-02-20&venue=V1');
+  assert.equal(program.status, 200);
+  assert.ok(JSON.stringify(program.data).includes('ALLOC1'));
+  const detail = await req('GET', '/api/events/ALLOC2');
+  assert.equal(detail.data.event.unscheduled, true);
+  assert.equal(detail.data.event.remainingPlaces, 11);
+});
+
+test('task3 invoice discount midpoint, payment lifecycle, refunds, schedule conflict', async () => {
+  await createAndPublish(tokens.org1, eventBody('SCH1', { capacity: 1, fee: 0, opening: '2027-02-15T09:00', closing: '2027-02-17T09:00' }));
+  await createAndPublish(tokens.org1, eventBody('SCH2', { capacity: 1, fee: 0, opening: '2027-02-15T09:00', closing: '2027-02-17T09:00' }));
+  await createAndPublish(tokens.org1, eventBody('DISC1', { capacity: 2, fee: 999, opening: '2027-02-15T09:00', closing: '2027-02-17T09:00' }));
+  await createAndPublish(tokens.org1, eventBody('FREE1', { capacity: 1, fee: 0, opening: '2027-02-15T09:00', closing: '2027-02-17T09:00' }));
+  for (const key of ['disc1', 'disc2', 'free1', 'sched1']) await registerParticipant(key, 'B');
+  await advanceClock('2027-02-15T09:00');
+  // Advance to opening; midpoint is 2027-02-16T09:00: discount applies.
+  const early = await enterWorkshop('disc1', 'DISC1');
+  assert.equal(early.data.entry.status, 'confirmed');
+  let statement = await statementOf('disc1', early.data.entry.id);
+  assert.equal(statement.invoice.originalFee, 999);
+  assert.equal(statement.invoice.charge, 849); // round(999*0.85)=849
+  assert.equal(statement.invoice.discount, 150);
+  const free = await enterWorkshop('free1', 'FREE1');
+  statement = await statementOf('free1', free.data.entry.id);
+  assert.equal(statement.invoice.charge, 0);
+  assert.equal(statement.invoice.status, 'settled');
+  // Payment lifecycle: full balance, one pending, reference unique forever.
+  const pay1 = await req('POST', `/api/participant/entries/${early.data.entry.id}/payments`, {
+    token: reg.disc1.token, body: { reference: 'REF-1', amount: 849 },
+  });
+  assert.equal(pay1.status, 201, JSON.stringify(pay1.data));
+  const secondPending = await req('POST', `/api/participant/entries/${early.data.entry.id}/payments`, {
+    token: reg.disc1.token, body: { reference: 'REF-2', amount: 849 },
+  });
+  assert.equal(secondPending.status, 409);
+  const rejected = await req('POST', `/api/admin/payments/${pay1.data.payment.id}/reject`, {
+    token: tokens.admin, body: { reason: 'Unreadable reference' },
+  });
+  assert.equal(rejected.status, 200);
+  const reuse = await req('POST', `/api/participant/entries/${early.data.entry.id}/payments`, {
+    token: reg.disc1.token, body: { reference: ' ref-1 ', amount: 849 },
+  });
+  assert.equal(reuse.status, 409);
+  const pay2 = await req('POST', `/api/participant/entries/${early.data.entry.id}/payments`, {
+    token: reg.disc1.token, body: { reference: 'REF-3', amount: 849 },
+  });
+  assert.equal(pay2.status, 201);
+  assert.equal((await req('POST', `/api/admin/payments/${pay2.data.payment.id}/verify`, { token: tokens.admin })).status, 200);
+  // Repeat verify: no repeated effect.
+  assert.equal((await req('POST', `/api/admin/payments/${pay2.data.payment.id}/verify`, { token: tokens.admin })).status, 200);
+  statement = await statementOf('disc1', early.data.entry.id);
+  assert.equal(statement.invoice.verifiedAmount, 849);
+  assert.equal(statement.invoice.status, 'settled');
+  const settledPay = await req('POST', `/api/participant/entries/${early.data.entry.id}/payments`, {
+    token: reg.disc1.token, body: { reference: 'REF-4', amount: 849 },
+  });
+  assert.equal(settledPay.status, 409);
+  // Voluntary withdrawal: 80% of 849 = 679.2 -> 679.
+  await req('POST', `/api/participant/entries/${early.data.entry.id}/withdraw`, { token: reg.disc1.token });
+  statement = await statementOf('disc1', early.data.entry.id);
+  assert.equal(statement.invoice.refundEntitlement, 679);
+  assert.equal(statement.invoice.refundDue, 679);
+  // Installments capped, transaction ID unique, identical retry idempotent.
+  const over = await req('POST', `/api/admin/entries/${early.data.entry.id}/refunds`, {
+    token: tokens.admin, body: { transactionId: 'TXN-1', amount: 680 },
+  });
+  assert.equal(over.status, 409);
+  const inst = await req('POST', `/api/admin/entries/${early.data.entry.id}/refunds`, {
+    token: tokens.admin, body: { transactionId: 'TXN-1', amount: 679 },
+  });
+  assert.equal(inst.status, 201, JSON.stringify(inst.data));
+  const retry = await req('POST', `/api/admin/entries/${early.data.entry.id}/refunds`, {
+    token: tokens.admin, body: { transactionId: 'TXN-1', amount: 679 },
+  });
+  assert.ok([200, 201].includes(retry.status));
+  statement = await statementOf('disc1', early.data.entry.id);
+  assert.equal(statement.invoice.refundedAmount, 679);
+  assert.equal(statement.invoice.refundDue, 0);
+  // Exactly at midpoint: no discount (strictly before required).
+  await advanceClock('2027-02-16T09:00');
+  const atMid = await enterWorkshop('disc2', 'DISC1');
+  assert.equal(atMid.data.entry.status, 'confirmed');
+  statement = await statementOf('disc2', atMid.data.entry.id);
+  assert.equal(statement.invoice.charge, 999);
+  assert.equal(statement.invoice.discount, 0);
+  // Schedule conflict prevents confirmation, not queue join; move settles.
+  await req('PUT', '/api/organizer/events/SCH1/allocation', { token: tokens.org1, body: { venueCode: 'V2', day: '2027-02-20', start: '09:00', end: '10:00' } });
+  await req('PUT', '/api/organizer/events/SCH2/allocation', { token: tokens.org1, body: { venueCode: 'V3', day: '2027-02-20', start: '09:30', end: '10:30' } });
+  assert.equal((await enterWorkshop('sched1', 'SCH1')).data.entry.status, 'confirmed');
+  const conflicted = await enterWorkshop('sched1', 'SCH2');
+  assert.equal(conflicted.data.entry.status, 'waiting');
+  const sch2Alloc = await req('GET', '/api/organizer/events/SCH2/allocation', { token: tokens.org1 });
+  const moved = await req('PUT', '/api/organizer/events/SCH2/allocation', {
+    token: tokens.org1,
+    body: { venueCode: 'V3', day: '2027-02-20', start: '11:00', end: '12:00', expectedVersion: sch2Alloc.data.allocation.version },
+  });
+  assert.equal(moved.status, 200, JSON.stringify(moved.data));
+  const entries = await myEntries('sched1');
+  assert.equal(entries.entries.find((e) => e.eventCode === 'SCH2').status, 'confirmed');
+});
+
+test('task3 cancellation full refund, attendance, qualification, scores, appeal, audit', async () => {
+  // Cancellation: verified payment fully refundable incl. withdrawn entry.
+  await createAndPublish(tokens.org1, eventBody('COMPX', { format: 'Competition', capacity: 2, fee: 100, opening: '2027-02-17T09:00', closing: '2027-02-19T09:00' }));
+  await createAndPublish(tokens.org2, eventBody('CANC1', { capacity: 2, fee: 100, opening: '2027-02-17T09:00', closing: '2027-02-19T09:00' }));
+  await registerParticipant('canc1', 'A');
+  await advanceClock('2027-02-17T09:00');
+  const cancEntry = await enterWorkshop('canc1', 'CANC1');
+  await payAndVerify('canc1', cancEntry.data.entry.id, 'CANC-REF-1');
+  await req('POST', `/api/participant/entries/${cancEntry.data.entry.id}/withdraw`, { token: reg.canc1.token });
+  let statement = await statementOf('canc1', cancEntry.data.entry.id);
+  assert.equal(statement.invoice.refundEntitlement, 68); // 80% of 85
+  const cancelled = await req('POST', '/api/admin/events/CANC1/cancel', { token: tokens.admin, body: { reason: 'Venue unavailable' } });
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.data));
+  statement = await statementOf('canc1', cancEntry.data.entry.id);
+  assert.equal(statement.invoice.refundEntitlement, 85); // full verified replaces 80%
+  const cancellations = await req('GET', '/api/cancellations');
+  assert.match(JSON.stringify(cancellations.data), /CANC1/);
+  assert.equal((await req('POST', '/api/organizer/events/CANC1/publish', { token: tokens.org2 })).status, 409);
+
+  // Competition with two teams, judges, attendance, scores, appeal.
+  const judgeIds = [await makeJudge('judgeA'), await makeJudge('judgeB'), await makeJudge('judgeC')];
+  const alloc = await req('PUT', '/api/organizer/events/COMPX/allocation', {
+    token: tokens.org1, body: { venueCode: 'V2', day: '2027-02-20', start: '12:00', end: '14:00' },
+  });
+  assert.equal(alloc.status, 200, JSON.stringify(alloc.data));
+  const judges = await req('PUT', '/api/organizer/events/COMPX/judges', { token: tokens.org1, body: { judgeIds } });
+  assert.equal(judges.status, 200, JSON.stringify(judges.data));
+  for (const key of ['xcap1', 'xa1', 'xa2', 'xcap2', 'xb1', 'xb2']) await registerParticipant(key, 'C');
+  async function makeTeamX(capKey, memberKeys, name) {
+    const formed = await req('POST', '/api/participant/teams', {
+      token: reg[capKey].token, body: { eventCode: 'COMPX', name },
+    });
+    assert.equal(formed.status, 201, JSON.stringify(formed.data));
+    for (const key of memberKeys) {
+      const inv = await req('POST', `/api/participant/teams/${formed.data.team.id}/invitations`, {
+        token: reg[capKey].token, body: { email: reg[key].email },
+      });
+      assert.equal((await req('POST', `/api/participant/invitations/${inv.data.invitation.id}/accept`, { token: reg[key].token })).status, 200);
+    }
+    const entered = await req('POST', `/api/participant/teams/${formed.data.team.id}/enter`, { token: reg[capKey].token });
+    assert.equal(entered.data.entry.status, 'confirmed', JSON.stringify(entered.data));
+    return entered.data.entry;
+  }
+  const entry1 = await makeTeamX('xcap1', ['xa1', 'xa2'], 'Alpha');
+  const entry2 = await makeTeamX('xcap2', ['xb1', 'xb2'], 'Beta');
+  await payAndVerify('xcap1', entry1.id, 'COMPX-REF-1');
+  await payAndVerify('xcap2', entry2.id, 'COMPX-REF-2');
+  await advanceClock('2027-02-19T09:00'); // registration closes
+  const opened = await req('POST', '/api/organizer/events/COMPX/attendance/open', { token: tokens.org1 });
+  assert.equal(opened.status, 200, JSON.stringify(opened.data));
+  const decisions = [
+    ...entry1.roster.map((m) => ({ entryId: entry1.id, userId: m.id, present: true })),
+    ...entry2.roster.map((m) => ({ entryId: entry2.id, userId: m.id, present: m.id !== entry2.captain.id })),
+  ];
+  const marked = await req('PUT', '/api/organizer/events/COMPX/attendance', { token: tokens.org1, body: { decisions } });
+  assert.equal(marked.status, 200, JSON.stringify(marked.data));
+  assert.equal((await req('POST', '/api/organizer/events/COMPX/attendance/finalize', { token: tokens.org1 })).status, 200);
+  // Final attendance immutable.
+  assert.equal((await req('PUT', '/api/organizer/events/COMPX/attendance', { token: tokens.org1, body: { decisions } })).status, 409);
+  // Beta excluded: captain absent. Judges score Alpha only.
+  for (const judgeKey of ['judgeA', 'judgeB', 'judgeC']) {
+    const draft = await req('PUT', '/api/judge/competitions/COMPX/draft', {
+      token: tokens[judgeKey], body: { entryId: entry1.id, design: 80 },
+    });
+    assert.equal(draft.status, 200, JSON.stringify(draft.data));
+    const scored = await req('POST', '/api/judge/competitions/COMPX/evaluations', {
+      token: tokens[judgeKey], body: { entryId: entry1.id, design: 80, execution: 90, impact: 100 },
+    });
+    assert.equal(scored.status, 200, JSON.stringify(scored.data));
+    const excludedScore = await req('POST', '/api/judge/competitions/COMPX/evaluations', {
+      token: tokens[judgeKey], body: { entryId: entry2.id, design: 50, execution: 50, impact: 50 },
+    });
+    assert.equal(excludedScore.status, 409);
+  }
+  const published = await req('POST', '/api/organizer/events/COMPX/publish-results', { token: tokens.org1 });
+  assert.equal(published.status, 200, JSON.stringify(published.data));
+  const results = await req('GET', '/api/results/COMPX');
+  assert.equal(results.data.ranking.rows.length, 1);
+  assert.equal(results.data.ranking.rows[0].rank, 1);
+  assert.equal(Number(results.data.ranking.rows[0].displayTotal).toFixed(2), '92.50'); // .2*80+.35*90+.45*100
+  // Appeal within 24 festival hours; acceptance publishes new version.
+  const appeal = await req('POST', '/api/participant/appeals', {
+    token: reg.xcap1.token, body: { entryId: entry1.id, criterion: 'design', grounds: 'Design was under-scored' },
+  });
+  assert.equal(appeal.status, 201, JSON.stringify(appeal.data));
+  const ruled = await req('POST', `/api/admin/appeals/${appeal.data.appeal.id}/rule`, {
+    token: tokens.admin,
+    body: { decision: 'accepted', reason: 'Grounds upheld', certifiedScore: 90, currentVersionReviewed: 1 },
+  });
+  assert.equal(ruled.status, 200, JSON.stringify(ruled.data));
+  const v2 = await req('GET', '/api/results/COMPX?version=2');
+  assert.equal(Number(v2.data.ranking.rows[0].displayTotal).toFixed(2), '94.50');
+  const v1 = await req('GET', '/api/results/COMPX?version=1');
+  assert.equal(Number(v1.data.ranking.rows[0].displayTotal).toFixed(2), '92.50');
+  // Reports + audit.
+  const reports = await req('GET', '/api/admin/reports?eventCode=COMPX', { token: tokens.admin });
+  assert.equal(reports.status, 200);
+  assert.ok(reports.data.verifiedReceipts >= 170);
+  const audit = await req('GET', '/api/admin/audit?eventCode=COMPX', { token: tokens.admin });
+  assert.equal(audit.status, 200);
+  assert.ok(audit.data.audit.length > 0);
+  assert.ok(audit.data.audit.every((row) => row.actor && row.at !== undefined || row.date !== undefined || row.festivalTime !== undefined));
+});
+
 test('seed provides configured festival, two organizers, both formats, all states', async () => {
   process.env.SEED_PARTICIPANT_EMAIL = 'seeded-participant@test.local';
   process.env.SEED_PARTICIPANT_PASSWORD = 'seeded-participant-password';
   process.env.SEED_PARTICIPANT_NAME = 'Seeded Participant';
+  for (const n of [1, 2, 3]) {
+    process.env[`SEED_JUDGE${n}_EMAIL`] = `seeded-judge${n}@test.local`;
+    process.env[`SEED_JUDGE${n}_PASSWORD`] = 'seeded-judge-password';
+    process.env[`SEED_JUDGE${n}_NAME`] = `Seeded Judge ${n}`;
+  }
   const result = await seedDatabase({ reset: true });
+  const seededJudges = await User.find({ role: 'judge' });
+  assert.equal(seededJudges.length, 3);
+  for (const n of [1, 2, 3]) {
+    delete process.env[`SEED_JUDGE${n}_EMAIL`];
+    delete process.env[`SEED_JUDGE${n}_PASSWORD`];
+    delete process.env[`SEED_JUDGE${n}_NAME`];
+  }
   const seededParticipant = await User.findOne({ email: 'seeded-participant@test.local' });
   assert.equal(seededParticipant.role, 'participant');
   assert.equal(seededParticipant.academicDivision, 'B');

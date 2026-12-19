@@ -6,6 +6,7 @@ import {
 } from '../utils/festivalLogic.js';
 import { asyncRoute, getFestival } from '../utils/helpers.js';
 import { registrationSummary, enrichEvents } from '../utils/registration.js';
+import { allocationForEvent, serializeAllocation } from '../utils/program.js';
 
 const router = Router();
 const PAGE_SIZE = 6;
@@ -16,7 +17,7 @@ router.get('/home', optionalAuth, asyncRoute(async (req, res) => {
   if (!festival) {
     return res.json({ festival: null, totalPublishedEvents: 0, nextDeadlines: [] });
   }
-  const published = await Event.find({ status: 'published' }).populate('organizer', 'name');
+  const published = await Event.find({ status: 'published', cancelled: { $ne: true } }).populate('organizer', 'name');
   const deadlineEvents = published
     .filter((event) => event.closing > festival.clock)
     .sort((a, b) => a.closing - b.closing || compareCode(a, b))
@@ -45,7 +46,7 @@ router.get('/events', optionalAuth, asyncRoute(async (req, res) => {
   if (!['default', 'feeAsc', 'feeDesc', 'closingAsc', 'closingDesc'].includes(sort)) {
     throw new HttpError(400, 'Sort option is not recognised.');
   }
-  let events = await Event.find({ status: 'published' }).populate('organizer', 'name');
+  let events = await Event.find({ status: 'published', cancelled: { $ne: true } }).populate('organizer', 'name');
   events = events.filter((event) => {
     if (search && !event.title.toLowerCase().includes(search)) return false;
     if (format && event.format !== format) return false;
@@ -90,11 +91,22 @@ router.get('/events/:code', optionalAuth, asyncRoute(async (req, res) => {
       throw new HttpError(403, 'Draft events are visible only to their owner and the administrator.');
     }
   }
+  const registration = await registrationSummary(event, req.user);
+  const allocation = event.cancelled ? null : await allocationForEvent(event._id);
   res.json({
     festival: serializeFestival(festival),
     event: {
       ...serializeEvent(event, clock),
-      registration: await registrationSummary(event, req.user),
+      registration,
+      remainingPlaces: registration.remainingPlaces,
+      allocation: await serializeAllocation(allocation, event),
+      unscheduled: !allocation && !event.cancelled && event.status === 'published',
+      cancellation: event.cancelled ? {
+        eventCode: event.code,
+        cancelledAt: event.cancelledAt ? event.cancelledAt.toISOString() : null,
+        reason: event.cancellationReason || '',
+        cancelledByName: event.cancelledByName || '',
+      } : null,
     },
   });
 }));

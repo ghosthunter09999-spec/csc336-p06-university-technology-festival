@@ -5,6 +5,7 @@ import { Team, Invitation, Entry, Notice } from '../models/Registration.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { HttpError, serializeFestival, serializeEvent, eventState, compareCode } from '../utils/festivalLogic.js';
 import { asyncRoute, normalizeEmail, validateEmail } from '../utils/helpers.js';
+import { statementFor } from '../utils/program.js';
 import {
   withRegistrationLock, requireFestival, isOpen, allowanceFor,
   serializeEntry, serializeInvitation, serializeTeam, serializeNotice,
@@ -20,7 +21,7 @@ router.use(requireAuth, requireRole('participant'));
 router.get('/dashboard', asyncRoute(async (req, res) => {
   const festival = await requireFestival().catch(() => null);
   const clock = festival ? festival.clock : new Date(0);
-  const published = await Event.find({ status: 'published' }).populate('organizer', 'name');
+  const published = await Event.find({ status: 'published', cancelled: { $ne: true } }).populate('organizer', 'name');
   const open = published
     .filter((event) => eventState(event, clock) === 'Open')
     .sort((a, b) => a.closing - b.closing || compareCode(a, b));
@@ -53,7 +54,7 @@ router.post('/events/:code/enter', asyncRoute(async (req, res) => {
   const result = await withRegistrationLock(async () => {
     const festival = await requireFestival();
     const event = await Event.findOne({ code: req.params.code });
-    if (!event || event.status !== 'published') {
+    if (!event || event.status !== 'published' || event.cancelled) {
       throw new HttpError(404, `No published event with code ${req.params.code} was found.`);
     }
     if (event.format !== 'Workshop') {
@@ -79,12 +80,13 @@ router.post('/entries/:id/withdraw', asyncRoute(async (req, res) => {
         ? 'Only the captain recorded on the team entry may withdraw it.'
         : 'Only the workshop entrant may withdraw this entry.');
     }
-    return withdrawEntry({ festival, entry, actor: req.user });
+    return withdrawEntry({ festival, entry, actor: req.user, kind: 'voluntary' });
   });
   res.json({
     entry: serializeEntry(result.entry),
     repeated: result.repeated,
     allowance: await allowanceFor(req.user._id),
+    statement: result.entry.confirmedAt ? await statementFor(result.entry) : null,
   });
 }));
 
@@ -110,7 +112,7 @@ router.post('/teams', asyncRoute(async (req, res) => {
       throw new HttpError(409, 'Your account has no academic division (A, B or C), so you cannot form a team. Please contact the administrator.');
     }
     const event = await Event.findOne({ code: eventCode });
-    if (!event || event.status !== 'published') {
+    if (!event || event.status !== 'published' || event.cancelled) {
       throw new HttpError(404, `No published event with code ${eventCode} was found.`);
     }
     if (event.format !== 'Competition') {
@@ -391,7 +393,7 @@ router.post('/teams/:id/enter', asyncRoute(async (req, res) => {
       throw new HttpError(403, 'Only the captain may enter the team.');
     }
     const event = await Event.findById(team.event);
-    if (!event || event.status !== 'published') throw new HttpError(404, 'Competition not found.');
+    if (!event || event.status !== 'published' || event.cancelled) throw new HttpError(404, 'Competition not found.');
     if (team.members.length < TEAM_MIN || team.members.length > TEAM_MAX) {
       throw new HttpError(409, `A team entry must submit ${TEAM_MIN} to ${TEAM_MAX} accepted members together; this team has ${team.members.length}.`);
     }
