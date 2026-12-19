@@ -13,8 +13,20 @@ const EVENT_IMAGES = {
   WORK202: '/images/ai.webp', // Artificial Intelligence Workshop
 };
 
+const TITLE_IMAGES = [
+  [/robot/i, '/images/robotics.webp'],
+  [/hackathon/i, '/images/hackathon.webp'],
+  [/game/i, '/images/game-dev.webp'],
+  [/data/i, '/images/data-science.webp'],
+  [/cyber|security/i, '/images/cybersecurity.webp'],
+  [/artificial intelligence|\bAI\b|machine learning/i, '/images/ai.webp'],
+  [/web|develop|coding|programming|tech/i, '/images/coding.webp'],
+];
+
 export function eventImage(event) {
   if (EVENT_IMAGES[event.code]) return EVENT_IMAGES[event.code];
+  const match = TITLE_IMAGES.find(([pattern]) => pattern.test(event.title || ''));
+  if (match) return match[1];
   if (event.format === 'Workshop') return '/images/workshop.webp';
   if (event.format === 'Competition') return '/images/coding.webp';
   return '/images/hero.webp';

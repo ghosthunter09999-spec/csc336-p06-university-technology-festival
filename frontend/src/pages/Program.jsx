@@ -2,10 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, formatDate, formatDateTime } from '../services/api.js';
 import { allocationLabel } from '../components/ProgramBits.jsx';
+import { eventImage } from '../components/EventCard.jsx';
 
 function ProgramCard({ event }) {
   return (
     <article className="card">
+      <Link to={`/events/${event.code}`}>
+        <img className="card-image" src={eventImage(event)} alt={event.title} loading="lazy" />
+      </Link>
       <div className="card-head">
         <span className="code">{event.code}</span>
         <span className={`badge badge-${event.state.toLowerCase()}`}>State: {event.state}</span>
@@ -110,6 +114,9 @@ export default function Program() {
           <div className="grid">
             {cancellations.map((event) => (
               <article className="card" key={event.code}>
+                <Link to={`/events/${event.code}`}>
+                  <img className="card-image" src={eventImage(event)} alt={event.title} loading="lazy" />
+                </Link>
                 <div className="card-head">
                   <span className="code">{event.code}</span>
                   <span className="badge badge-cancelled">State: Cancelled</span>

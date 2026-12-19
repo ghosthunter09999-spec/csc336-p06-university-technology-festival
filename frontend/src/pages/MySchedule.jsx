@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, formatDateTime } from '../services/api.js';
 import { allocationLabel } from '../components/ProgramBits.jsx';
+import { eventImage } from '../components/EventCard.jsx';
 
 function ScheduleSection({ title, items, emptyText }) {
   return (
@@ -11,6 +12,9 @@ function ScheduleSection({ title, items, emptyText }) {
       <div className="grid">
         {items.map((item) => (
           <article className="card" key={item.entry.id}>
+            <Link to={`/events/${item.event.code}`}>
+              <img className="card-image" src={eventImage(item.event)} alt={item.event.title} loading="lazy" />
+            </Link>
             <div className="card-head">
               <span className="code">{item.event.code}</span>
               <span className="badge">Status: {item.entry.status}</span>
