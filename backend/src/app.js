@@ -17,6 +17,16 @@ const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || true }));
 app.use(express.json());
 
+app.get('/api', (req, res) => {
+  res.json({
+    name: 'University Technology Festival API',
+    profileId: 'P06',
+    baseUrl: 'https://university-festival-tech.vercel.app/api',
+    documentation: 'API.md in the GitHub repository',
+    examples: ['/api/home', '/api/events', '/api/program', '/api/results'],
+  });
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api', publicRoutes);
 app.use('/api', programPublicRoutes);
