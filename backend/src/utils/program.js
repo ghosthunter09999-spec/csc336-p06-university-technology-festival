@@ -152,8 +152,8 @@ export function refundDue(invoice) {
 
 // One invoice per entry that has ever been confirmed, including entries
 // confirmed before the program was released (lazy backfill). The discount
-// is decided by the original confirmation time. Atomic upsert, so
-// simultaneous backfills create exactly one invoice.
+// is decided by the original confirmation time. The unique entry index
+// means simultaneous backfills create exactly one invoice.
 export async function ensureInvoice(entry, event = null, clock = null) {
   if (!entry.confirmedAt) return null;
   const ev = event || (await Event.findById(entry.event));
@@ -170,27 +170,39 @@ export async function ensureInvoice(entry, event = null, clock = null) {
     return existing;
   }
   const charge = chargeFor(ev.fee, entry.confirmedAt, ev);
-  const invoice = await Invoice.findOneAndUpdate(
-    { entry: entry._id },
-    {
-      $setOnInsert: {
-        entry: entry._id,
-        event: ev._id,
-        eventCode: ev.code,
-        payer: entry.captain,
-        payerName: entry.captainName,
-        originalFee: ev.fee,
-        discount: ev.fee - charge,
-        charge,
-        status: voidEntry ? 'void' : (charge === 0 ? 'settled' : 'outstanding'),
-        verifiedAmount: 0,
-        refundEntitlement: 0,
-        refundedAmount: 0,
-        createdAtClock: clock || entry.confirmedAt,
-      },
-    },
-    { upsert: true, new: true }
-  );
+  let invoice;
+  try {
+    invoice = await Invoice.create({
+      entry: entry._id,
+      event: ev._id,
+      eventCode: ev.code,
+      payer: entry.captain,
+      payerName: entry.captainName,
+      originalFee: ev.fee,
+      discount: ev.fee - charge,
+      charge,
+      status: voidEntry ? 'void' : (charge === 0 ? 'settled' : 'outstanding'),
+      verifiedAmount: 0,
+      refundEntitlement: 0,
+      refundedAmount: 0,
+      createdAtClock: clock || entry.confirmedAt,
+    });
+  } catch (err) {
+    // A simultaneous backfill won the unique-index race: return its
+    // invoice and audit nothing, so invoice-created is never duplicated.
+    if (err.code === 11000) {
+      const raced = await Invoice.findOne({ entry: entry._id });
+      if (raced) {
+        if (voidEntry && raced.status !== 'void') {
+          raced.status = 'void';
+          await raced.save();
+        }
+        return raced;
+      }
+    }
+    throw err;
+  }
+  // Audit only an actual insert (this branch).
   await audit({
     eventCode: ev.code,
     action: 'invoice-created',
@@ -331,9 +343,13 @@ export async function statementFor(entry, clock = null) {
 // Withdrawal finance: void outstanding balance + pending submission and set
 // the refund entitlement (80% voluntary, 100% organizer, halves up).
 export async function applyWithdrawalFinance(entry, kind, clock, actor) {
+  // Capture the before-snapshot before anything voids the invoice:
+  // ensureInvoice converts a withdrawn entry's invoice to void, so
+  // reading it afterwards would record an already-void "before".
+  const existing = await Invoice.findOne({ entry: entry._id });
+  const before = existing ? serializeInvoice(existing) : null;
   const invoice = await ensureInvoice(entry, null, clock);
   if (!invoice) return null;
-  const before = serializeInvoice(invoice);
   const pending = await Payment.find({ entry: entry._id, status: 'pending' });
   for (const payment of pending) {
     payment.status = 'void';
@@ -636,6 +652,9 @@ export async function qualificationFor(event) {
       requiredPresent: required,
       captainPresent,
       eligible: final && captainPresent && presentCount >= required,
+      // Excluded only once attendance is final; before that a team is
+      // neither eligible nor excluded.
+      excluded: final && !(captainPresent && presentCount >= required),
       reasons,
     };
   });
@@ -659,6 +678,7 @@ export function serializeQualification(q) {
     requiredPresent: q.requiredPresent,
     captainPresent: q.captainPresent,
     eligible: q.eligible,
+    excluded: Boolean(q.excluded),
     reasons: q.reasons,
     reason: q.reasons.join(' '),
   };

@@ -35,6 +35,12 @@ function conflictError(message, data) {
   return err;
 }
 
+// Numeric fields must arrive as JSON numbers: "80", true and null are
+// rejected rather than coerced (Number(true) === 1, Number("80") === 80).
+function strictInteger(value) {
+  return typeof value === 'number' && Number.isInteger(value) ? value : NaN;
+}
+
 async function loadEvent(code) {
   const event = await Event.findOne({ code }).populate('organizer', 'name');
   if (!event) throw new HttpError(404, `No event with code ${code} was found.`);
@@ -273,7 +279,10 @@ programParticipantRoutes.post('/entries/:id/payments', asyncRoute(async (req, re
     }
     const reference = typeof body.reference === 'string' ? body.reference.trim() : '';
     if (!reference) throw new HttpError(400, 'A payment reference is required.');
-    const amount = Number(body.amount);
+    const amount = strictInteger(body.amount);
+    if (Number.isNaN(amount)) {
+      throw new HttpError(400, 'Payment amount must be a whole number of rupees sent as a number.');
+    }
     const key = idempotencyKeyOf(body);
     const fingerprint = JSON.stringify({ entryId: entry._id.toString(), reference: normalizeReference(reference), amount });
     const prior = await checkIdempotency(key, 'payment-submit', fingerprint);
@@ -364,8 +373,10 @@ programParticipantRoutes.get('/results/:code', asyncRoute(async (req, res) => {
   const payload = await resultsPayload(event, req.query.version);
   let mine = null;
   let qualification = null;
+  let attendanceFinal = false;
   if (entry) {
     const q = await qualificationFor(event);
+    attendanceFinal = q.final;
     const found = q.entries.find((item) => item.entry._id.equals(entry._id));
     if (found) qualification = serializeQualification(found);
     if (payload.ranking) {
@@ -379,8 +390,10 @@ programParticipantRoutes.get('/results/:code', asyncRoute(async (req, res) => {
     mine,
     myResult: mine,
     qualification,
-    excluded: qualification && !qualification.eligible && payload.published !== undefined
-      ? qualification : null,
+    attendanceFinal,
+    // Excluded only after attendance is final; before that the team is
+    // neither eligible nor excluded.
+    excluded: qualification && qualification.excluded ? qualification : null,
   });
 }));
 
@@ -552,7 +565,7 @@ programOrganizerRoutes.put('/events/:code/allocation', asyncRoute(async (req, re
       );
     }
     if (body.expectedVersion !== undefined && body.expectedVersion !== null) {
-      const expected = Number(body.expectedVersion);
+      const expected = strictInteger(body.expectedVersion);
       if (!Number.isInteger(expected) || expected !== currentVersion) {
         throw conflictError(
           'This change is based on an obsolete version of the session. Retrieve the current allocation and try again.',
@@ -959,11 +972,29 @@ function validateVenueFields(body, { requireCode = true } = {}) {
   }
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   if (!name) throw new HttpError(400, 'Venue name must not be blank.');
-  const seats = Number(body?.seats);
-  if (!Number.isInteger(seats) || seats < 1) {
-    throw new HttpError(400, 'Venue seats must be a positive whole number.');
+  const seats = strictInteger(body?.seats);
+  if (Number.isNaN(seats) || seats < 1) {
+    throw new HttpError(400, 'Venue seats must be a positive whole number sent as a number.');
   }
   return { code, name, seats };
+}
+
+function normalizeVenueName(name) {
+  return name.trim().toLowerCase();
+}
+
+// Venue names are unique trimmed + case-insensitive. Compared against
+// every venue's stored name so venues predating nameNormalized are
+// protected too.
+async function assertVenueNameAvailable(name, excludeVenueId = null) {
+  const normalized = normalizeVenueName(name);
+  const venues = await Venue.find();
+  const clash = venues.find((venue) =>
+    (!excludeVenueId || !venue._id.equals(excludeVenueId))
+    && normalizeVenueName(venue.name) === normalized);
+  if (clash) {
+    throw new HttpError(409, `A venue named "${clash.name}" already exists.`);
+  }
 }
 
 programAdminRoutes.get('/venues', asyncRoute(async (req, res) => {
@@ -990,11 +1021,16 @@ programAdminRoutes.post('/venues', asyncRoute(async (req, res) => {
     if (prior) return { ...prior.result, repeated: true, statusCode: prior.statusCode };
     const existing = await Venue.findOne({ codeNormalized: fields.code.toUpperCase() });
     if (existing) throw new HttpError(409, `A venue with code ${existing.code} already exists.`);
+    await assertVenueNameAvailable(fields.name);
     let venue;
     try {
-      venue = await Venue.create({ ...fields, codeNormalized: fields.code.toUpperCase() });
+      venue = await Venue.create({
+        ...fields,
+        codeNormalized: fields.code.toUpperCase(),
+        nameNormalized: normalizeVenueName(fields.name),
+      });
     } catch (err) {
-      if (err.code === 11000) throw new HttpError(409, `A venue with code ${fields.code} already exists.`);
+      if (err.code === 11000) throw new HttpError(409, `A venue with code ${fields.code} or name "${fields.name}" already exists.`);
       throw err;
     }
     await audit({
@@ -1019,6 +1055,7 @@ programAdminRoutes.put('/venues/:code', asyncRoute(async (req, res) => {
       throw new HttpError(400, 'Venue code is immutable and cannot be changed.');
     }
     const fields = validateVenueFields({ ...body, code: found.code });
+    await assertVenueNameAvailable(fields.name, found._id);
     if (fields.seats < found.seats) {
       // A seat reduction must preserve every existing allocation.
       const allocations = await Allocation.find({ venue: found._id });
@@ -1034,8 +1071,14 @@ programAdminRoutes.put('/venues/:code', asyncRoute(async (req, res) => {
     }
     const before = serializeVenue(found);
     found.name = fields.name;
+    found.nameNormalized = normalizeVenueName(fields.name);
     found.seats = fields.seats;
-    await found.save();
+    try {
+      await found.save();
+    } catch (err) {
+      if (err.code === 11000) throw new HttpError(409, `A venue named "${fields.name}" already exists.`);
+      throw err;
+    }
     await audit({
       action: 'venue-updated', actor: req.user, at: festival.clock,
       before, after: serializeVenue(found),
@@ -1230,7 +1273,27 @@ programAdminRoutes.post('/events/:code/cancel', asyncRoute(async (req, res) => {
     // the event (including previously withdrawn entries) becomes fully
     // refundable, replacing any earlier entitlement.
     const entries = await Entry.find({ event: event._id });
-    const affected = new Map(); // userId -> {entry, refundChanged, entitlement}
+    // One merged cancellation notice per user, even when they appear in
+    // several entries (and/or outstanding invitations) for this event:
+    // entitlements are combined, with a per-entry breakdown.
+    const affected = new Map(); // userId -> aggregate
+    const affect = (userId) => {
+      const key = userId.toString();
+      if (!affected.has(key)) {
+        affected.set(key, {
+          entries: [], entitlement: 0, verified: 0,
+          refundChanged: false, invitations: [],
+        });
+      }
+      return affected.get(key);
+    };
+    for (const invitation of invitations) {
+      // Both parties to an ended invitation are notified: the invitee
+      // and the captain/sender who sent it.
+      for (const partyId of [invitation.recipient, invitation.sender]) {
+        affect(partyId).invitations.push(invitation);
+      }
+    }
     for (const entry of entries) {
       const wasActive = entry.status === 'confirmed' || entry.status === 'waiting';
       if (wasActive) entriesWithdrawn += 1;
@@ -1272,27 +1335,39 @@ programAdminRoutes.post('/events/:code/cancel', asyncRoute(async (req, res) => {
       }
       if (wasActive || refundChanged || (invoice && invoice.verifiedAmount > 0)) {
         for (const memberId of entry.memberIds) {
-          affected.set(memberId.toString(), {
+          const info = affect(memberId);
+          info.entries.push({
             entry,
-            refundChanged,
             entitlement: invoice ? invoice.refundEntitlement : 0,
             verified: invoice ? invoice.verifiedAmount : 0,
           });
+          info.entitlement += invoice ? invoice.refundEntitlement : 0;
+          info.verified += invoice ? invoice.verifiedAmount : 0;
+          info.refundChanged = info.refundChanged || refundChanged;
         }
       }
     }
 
     for (const [userId, info] of affected) {
+      const breakdown = info.entries.length > 1
+        ? ` Combined across ${info.entries.length} entries (${info.entries
+          .map((item) => `${item.entry.teamName || item.entry.captainName}: PKR ${item.entitlement}`)
+          .join('; ')}).`
+        : '';
+      const invitationNote = info.invitations.length
+        ? ` ${info.invitations.length === 1 ? 'An outstanding invitation' : `${info.invitations.length} outstanding invitations`} for this event ${info.invitations.length === 1 ? 'has' : 'have'} ended.`
+        : '';
       await notifyUsers([userId], {
         eventCode: event.code,
         action: 'event-cancelled',
         message: `${event.code} has been cancelled${reason ? `: ${reason}` : ''}.`
           + (info.verified > 0
-            ? ` Every verified payment is fully refundable; your refund entitlement is PKR ${info.entitlement}.`
-            : ' Any outstanding balance and pending payment are void.'),
+            ? ` Every verified payment is fully refundable; your refund entitlement is PKR ${info.entitlement}.${breakdown}`
+            : ' Any outstanding balance and pending payment are void.')
+          + invitationNote,
         reason,
-        teamName: info.entry.teamName || '',
-        entry: info.entry,
+        teamName: info.entries.map((item) => item.entry.teamName).filter(Boolean).join(', '),
+        entry: info.entries.length === 1 ? info.entries[0].entry : null,
         date: clock,
       });
     }
@@ -1347,7 +1422,10 @@ async function refundInstallment(req, lookup) {
     const entry = await Entry.findById(invoice.entry);
     const transactionId = typeof body.transactionId === 'string' ? body.transactionId.trim() : '';
     if (!transactionId) throw new HttpError(400, 'A transaction ID is required.');
-    const amount = Number(body.amount);
+    const amount = strictInteger(body.amount);
+    if (Number.isNaN(amount)) {
+      throw new HttpError(400, 'Installment amount must be a whole number of rupees sent as a number.');
+    }
     const key = idempotencyKeyOf(body);
     const fingerprint = JSON.stringify({
       invoiceId: invoice._id.toString(),
@@ -1448,9 +1526,19 @@ programAdminRoutes.get('/statements', asyncRoute(async (req, res) => {
   }
   let entry = null;
   if (entryId) entry = await Entry.findById(entryId).catch(() => null);
-  if (!entry && reference) {
+  let referenceEntry = null;
+  if (reference) {
     const payment = await Payment.findOne({ referenceNormalized: normalizeReference(reference) });
-    if (payment) entry = await Entry.findById(payment.entry);
+    if (payment) referenceEntry = await Entry.findById(payment.entry);
+  }
+  // When both are given they must identify the same entry; a mismatched
+  // pair finds nothing rather than silently preferring one of them.
+  if (entryId && reference) {
+    if (!entry || !referenceEntry || !entry._id.equals(referenceEntry._id)) {
+      throw new HttpError(404, 'No statement matches that entry ID and payment reference together.');
+    }
+  } else {
+    entry = entry || referenceEntry;
   }
   if (!entry) throw new HttpError(404, 'No statement was found for that entry ID or payment reference.');
   res.json({ festival: serializeFestival(festival), statement: await statementFor(entry, festival.clock) });
@@ -1570,7 +1658,13 @@ programAdminRoutes.post('/appeals/:id/rule', asyncRoute(async (req, res) => {
     const accepted = decision.startsWith('accept');
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
     const certifiedScore = body.certifiedScore === undefined || body.certifiedScore === null
-      ? null : Number(body.certifiedScore);
+      ? null : strictInteger(body.certifiedScore);
+    if (certifiedScore !== null && Number.isNaN(certifiedScore)) {
+      throw new HttpError(400, 'Certified score must be a whole number from 0 to 100 sent as a number.');
+    }
+    const currentVersionReviewed = body.currentVersionReviewed === undefined
+      || body.currentVersionReviewed === null
+      ? null : strictInteger(body.currentVersionReviewed);
 
     if (appeal.status !== 'pending') {
       const same = (appeal.status === 'accepted') === accepted
@@ -1590,7 +1684,7 @@ programAdminRoutes.post('/appeals/:id/rule', asyncRoute(async (req, res) => {
     // A decision based on a superseded ranking requires fresh review of
     // the current version.
     if (latest.version > appeal.rankingVersionAtAppeal
-      && Number(body.currentVersionReviewed) !== latest.version) {
+      && currentVersionReviewed !== latest.version) {
       throw conflictError(
         'The ranking has been superseded since this appeal; review the current version before ruling.',
         {
@@ -1600,8 +1694,8 @@ programAdminRoutes.post('/appeals/:id/rule', asyncRoute(async (req, res) => {
         }
       );
     }
-    if (body.currentVersionReviewed !== undefined && body.currentVersionReviewed !== null
-      && Number(body.currentVersionReviewed) !== latest.version) {
+    if (currentVersionReviewed !== null
+      && currentVersionReviewed !== latest.version) {
       throw conflictError(
         'The reviewed version is not the current ranking version.',
         { superseded: true, currentVersion: latest.version, ranking: serializeRanking(latest) }
@@ -1695,6 +1789,12 @@ programJudgeRoutes.use(requireAuth, requireRole('judge'));
 
 async function judgeCompetition(req) {
   const event = await loadEvent(req.params.code);
+  // A workshop records attendance without competitive scores: judge
+  // evaluation routes reject non-competition events outright, even if
+  // judges were somehow assigned before a format change.
+  if (event.format !== 'Competition') {
+    throw new HttpError(409, 'A workshop records attendance without competitive scores; judges evaluate competitions only.');
+  }
   const allocation = await allocationForEvent(event._id);
   if (!allocation || !allocation.judges.some((id) => id.equals(req.user._id))) {
     throw new HttpError(403, 'You are not assigned to this competition.');
@@ -1799,9 +1899,9 @@ function parseScores(body, { partial = false } = {}) {
       scores[criterion] = null;
       continue;
     }
-    const value = Number(raw);
-    if (!Number.isInteger(value) || value < 0 || value > 100) {
-      throw new HttpError(400, `${CRITERION_LABEL[criterion]} score must be a whole number from 0 to 100.`);
+    const value = strictInteger(raw);
+    if (Number.isNaN(value) || value < 0 || value > 100) {
+      throw new HttpError(400, `${CRITERION_LABEL[criterion]} score must be a whole number from 0 to 100 sent as a number.`);
     }
     scores[criterion] = value;
   }

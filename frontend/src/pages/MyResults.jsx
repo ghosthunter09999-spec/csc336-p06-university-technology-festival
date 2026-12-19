@@ -66,12 +66,15 @@ function CompetitionResult({ entry, appeals, onAppealSubmitted }) {
       {success && <p className="success">{success}</p>}
       {!data && !error && <p>Loading…</p>}
       {data && !data.published && <p>Results have not been published for this competition yet.</p>}
-      {data?.qualification && !data.qualification.eligible && (
+      {data?.excluded && (
         <p className="error">
           Your team was excluded from ranking
-          {data.qualification.reason ? `: ${data.qualification.reason}` : '.'}
+          {data.excluded.reason ? `: ${data.excluded.reason}` : '.'}
           {' '}Excluded teams receive no rank.
         </p>
+      )}
+      {data?.qualification && !data.attendanceFinal && (
+        <p>Attendance is not final yet, so qualification has not been decided.</p>
       )}
       {data?.mine && (
         <dl className="details" style={{ marginBottom: '1rem' }}>
@@ -106,8 +109,13 @@ function CompetitionResult({ entry, appeals, onAppealSubmitted }) {
         <p>Only the recorded captain ({entry.captain.name}) may challenge one criterion.</p>
       )}
       {data?.published && data?.mine && isCaptain && !myAppeal && !windowOpen && (
-        <p>The appeal window (24 festival hours from first publication, closing instant
-          excluded) has closed.</p>
+        <>
+          <p>The appeal window (24 festival hours from first publication, closing instant
+            excluded) has closed.</p>
+          <button type="button" disabled title="The appeal window has closed.">
+            Submit Appeal
+          </button>
+        </>
       )}
       {canAppeal && (
         <form className="form-card" onSubmit={submitAppeal} style={{ marginTop: '1.25rem' }}>

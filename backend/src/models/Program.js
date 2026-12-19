@@ -10,6 +10,11 @@ const venueSchema = new mongoose.Schema(
     // Trimmed + upper-cased copy enforcing case-insensitive uniqueness.
     codeNormalized: { type: String, required: true, unique: true },
     name: { type: String, required: true, trim: true },
+    // Trimmed + lower-cased copy enforcing case-insensitive name
+    // uniqueness. Sparse so venues created before this field existed
+    // (which lack it) do not collide on a missing value; route checks
+    // also compare normalized names against every venue.
+    nameNormalized: { type: String, unique: true, sparse: true },
     seats: { type: Number, required: true },
   },
   { timestamps: true }

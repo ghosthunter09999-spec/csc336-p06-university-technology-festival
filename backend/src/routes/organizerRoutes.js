@@ -14,7 +14,7 @@ import {
 import {
   allocationForEvent, seatNeed, scheduleConflictsForEntry, statementFor,
 } from '../utils/program.js';
-import { Venue } from '../models/Program.js';
+import { Venue, Evaluation } from '../models/Program.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('organizer'));
@@ -119,9 +119,18 @@ router.put('/events/:code', asyncRoute(async (req, res) => {
     // Reject edits that would violate P06, preserving the published record.
     await assertP06(req.user._id, fields, event._id);
   }
+  const allocation = await allocationForEvent(event._id);
+  // Format cannot change once judges are assigned or evaluations exist:
+  // a workshop records attendance without competitive scores, so turning
+  // a judged competition into a workshop (or vice versa) is rejected.
+  if (fields.format !== event.format) {
+    const evaluations = await Evaluation.countDocuments({ event: event._id });
+    if ((allocation && allocation.judges.length > 0) || evaluations > 0) {
+      throw new HttpError(409, 'Format cannot be changed after judges have been assigned or evaluations submitted; a workshop records attendance without competitive scores.');
+    }
+  }
   // A capacity (or format) increase that breaks an existing allocation's
   // seat need is rejected; a reduction preserves the allocation.
-  const allocation = await allocationForEvent(event._id);
   if (allocation) {
     const venue = await Venue.findById(allocation.venue);
     const need = seatNeed({ format: fields.format, capacity: fields.capacity });

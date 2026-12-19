@@ -94,8 +94,8 @@ activity times use the stored festival clock. Errors return
 | POST | `/admin/advance-clock` | `{clock}` move stored clock forward; crossed closings expire waiting entries/invitations |
 | GET | `/admin/users?search=&role=` · POST `/admin/users` | list / create organizer or judge `{name,email,password,role}` |
 | GET | `/admin/venues` | venues with allocation counts |
-| POST | `/admin/venues` | `{code,name,seats,idempotencyKey?}` code unique case-insensitive, seats positive |
-| PUT | `/admin/venues/:code` | `{name,seats}` code immutable; seat reduction below an existing allocation's need is rejected |
+| POST | `/admin/venues` | `{code,name,seats,idempotencyKey?}` code and name unique trimmed case-insensitive, seats positive whole number (JSON number) |
+| PUT | `/admin/venues/:code` | `{name,seats}` code immutable, name unique trimmed case-insensitive; seat reduction below an existing allocation's need is rejected |
 | DELETE | `/admin/venues/:code` | only when no event is allocated |
 | GET | `/admin/payments?status=&eventCode=` | payments incl. `verifiedBeforeCancellation` / `pendingAtCancellation` flags |
 | POST | `/admin/payments/:id/verify` | verify pending payment; settles the invoice at zero balance; repeats are no-ops |

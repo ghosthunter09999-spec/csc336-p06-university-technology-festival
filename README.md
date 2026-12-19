@@ -29,8 +29,9 @@ My Teams, Notices, and the organizer Event Claims view.
 
 A dedicated participant account for assessment is seeded when
 `SEED_PARTICIPANT_EMAIL` and `SEED_PARTICIPANT_PASSWORD` (and optionally
-`SEED_PARTICIPANT_NAME`) are set in the environment; its credentials are
-submitted privately and are not stored in this repository.
+`SEED_PARTICIPANT_NAME`) are set in the environment. The assessment test
+accounts are listed in the Test Accounts table below, as instructed for
+this assessment.
 
 ## Final Task 3 program, payments, attendance and judging
 
@@ -103,7 +104,7 @@ Requirements: Node.js 18+ and a MongoDB database (local or Atlas).
 ```bash
 npm install
 cp .env.example .env   # then edit .env with your own values
-npm run seed           # creates festival, admin, 2 organizers, 8 published events
+npm run seed           # creates festival, admin, 2 organizers, seeded published events
 npm run build          # builds the frontend into frontend/dist
 npm start              # serves API + frontend on PORT (default 5000)
 ```
@@ -119,7 +120,8 @@ npm run dev:frontend   # frontend on http://localhost:5173 (proxies /api)
 
 See `.env.example`. Required: `MONGODB_URI`, `JWT_SECRET`. Optional:
 `PORT`, `CLIENT_ORIGIN`, and the `SEED_*` account settings. Never commit
-`.env` or any password/database credential.
+`.env` or a database credential. (The Test Accounts table above lists the
+assessment accounts only, as instructed for this assessment.)
 
 ## Seed data and test accounts
 
@@ -131,9 +133,10 @@ See `.env.example`. Required: `MONGODB_URI`, `JWT_SECRET`. Optional:
 - One admin and two organizer accounts, taken from the `SEED_*`
   environment variables (local development defaults are in
   `.env.example` — change them before deploying).
-- Eight published events (COMP101, COMP102, WORK101, WORK102, COMP201,
-  COMP202, WORK201, WORK202) covering both formats and all three states
-  (Closed, Open, Upcoming), respecting the P06 overlap rule.
+- The seeded published events (COMP101, COMP102, WORK101, WORK102,
+  COMP201, COMP202, WORK201, WORK202) covering both formats and all
+  three states (Closed, Open, Upcoming), respecting the P06 overlap
+  rule.
 
 Seeding is skipped if a festival is already configured. Set
 `SEED_RESET=true` to wipe users, events and festival configuration and
@@ -145,13 +148,21 @@ seed again.
 npm test
 ```
 
-Runs API tests against an in-memory MongoDB covering the P06 overlap
-rule (third overlapping competition rejected, workshop exempt, touching
-windows allowed, unpublish frees a slot, violating edit rejected with the
-record preserved), state transitions on clock advance, default catalog
-ordering/filters/pagination, home deadlines, auth and role restrictions,
-case-insensitive email uniqueness, publish/unpublish timing, edit rules
-after opening, festival date locking, and the seed data.
+Runs API tests against an in-memory MongoDB covering all three tasks:
+the P06 overlap rule (third overlapping competition rejected, workshop
+exempt, touching windows allowed, unpublish frees a slot, violating edit
+rejected with the record preserved), state transitions on clock advance,
+default catalog ordering/filters/pagination, home deadlines, auth and
+role restrictions, case-insensitive email uniqueness, publish/unpublish
+timing, edit rules after opening, festival date locking, the Task 2
+registration system (entries, teams, invitations, allowance, Division
+C>B>A waiting priority, settlement, locking, notices, simultaneous
+requests under the distributed lock), the Final Task 3 program system
+(venues and seat needs, allocation conflicts and versions, invoice
+discount midpoint, payment lifecycle, refunds and cancellation,
+attendance and qualification, judge privacy, scoring/ranking/appeals,
+audit pagination and redaction, strict numeric types), and the seed
+data.
 
 ## Deployment on Vercel
 
@@ -169,13 +180,14 @@ after opening, festival date locking, and the seed data.
    - `MONGODB_URI` — the Atlas connection string (with database name)
    - `JWT_SECRET` — a long random secret
 
-   The `SEED_*` variables are only used by the seed script, which runs
-   from your local machine (step 6), so they do not need to be added to
-   Vercel.
+   The `SEED_*` variables configure the seeded admin, organizer,
+   participant and judge accounts. Add them in Vercel as well if the
+   assessment accounts should be ensured on API requests; otherwise run
+   the seed script from your local machine (step 6).
 5. Click **Deploy** and wait for the deployment to finish.
 6. Seed the production database once from your local machine, using the
    production Atlas URI and strong seed passwords (names only shown —
-   use your own values, never commit them):
+   use your own values):
 
    ```bash
    npm install

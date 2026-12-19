@@ -32,6 +32,19 @@ export default function OrganizerEventProgram() {
   const allocation = allocationData?.allocation;
   const festival = allocationData?.festival;
   const isCompetition = event?.format === 'Competition';
+  // Locked states the server would reject, disabled up front with reason.
+  const evaluationsStarted = Boolean(progress?.published)
+    || (progress?.progress || []).some((item) => item.submittedCount > 0);
+  const judgesLockedReason = !allocation
+    ? 'Schedule the competition before assigning judges.'
+    : evaluationsStarted
+      ? 'Assignments became fixed when the first evaluation was submitted.'
+      : '';
+  const publishLockedReason = progress?.published
+    ? 'Results are already published.'
+    : !progress?.complete
+      ? 'Publish is available once attendance is final, at least one team qualifies, and every eligible team has three submitted evaluations.'
+      : '';
   const attendanceStatus = attendance?.attendance?.status || allocation?.attendance?.status || 'not-open';
 
   const load = useCallback(async (version = resultsVersion) => {
@@ -273,7 +286,7 @@ export default function OrganizerEventProgram() {
           <p>Assign exactly three distinct judges to the scheduled competition. Judges may be
             assigned or changed after attendance opens; assignments become fixed only when
             the first evaluation is submitted.</p>
-          {!allocation && <p className="error">Schedule the competition before assigning judges.</p>}
+          {judgesLockedReason && <p className="error">{judgesLockedReason}</p>}
           <form className="form-card" onSubmit={submitJudges}>
             {[0, 1, 2].map((index) => (
               <div className="field" key={index}>
@@ -287,6 +300,7 @@ export default function OrganizerEventProgram() {
                     setJudgeIds(next);
                   }}
                   required
+                  disabled={Boolean(judgesLockedReason)}
                 >
                   <option value="">Select a judge</option>
                   {judges.map((judge) => (
@@ -295,7 +309,7 @@ export default function OrganizerEventProgram() {
                 </select>
               </div>
             ))}
-            <button type="submit" disabled={Boolean(busy) || !allocation}>
+            <button type="submit" disabled={Boolean(busy) || Boolean(judgesLockedReason)}>
               {busy === 'judges' ? 'Saving…' : 'Assign Judges'}
             </button>
           </form>
@@ -451,7 +465,8 @@ export default function OrganizerEventProgram() {
           <div className="actions" style={{ marginBottom: '1rem' }}>
             <button
               type="button"
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || Boolean(publishLockedReason)}
+              title={publishLockedReason || undefined}
               onClick={() => run('publish-results',
                 () => api(`/organizer/events/${code}/publish-results`, { method: 'POST' }),
                 `Results for ${code} published.`)}
@@ -460,6 +475,7 @@ export default function OrganizerEventProgram() {
             </button>
             <Link className="button secondary" to={`/results?code=${code}`}>Public Results</Link>
           </div>
+          {publishLockedReason && <p>{publishLockedReason}</p>}
           {results && !results.published && <p>Results have not been published yet.</p>}
           {results?.versions?.length > 0 && (
             <div className="filters">
